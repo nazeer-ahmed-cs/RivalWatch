@@ -1,37 +1,143 @@
 # RivalWatch
 
-RivalWatch is a sale, price, and new-arrivals watcher for Pakistani fashion brands (e.g., Khaadi, Bareeze, Sapphire). Add your brand plus 2–4 competitor sale or new-arrival page URLs to track markdowns, new arrivals, and price shifts in a plain-English daily digest.
+**Competitor price tracker for clothing brands.** RivalWatch watches rival fashion brands' sale and new-arrival pages, compares each check with the last one, and writes a short plain-English digest of what changed, with a suggested action.
 
-## Features
+Built for the **Agents at Work** hackathon (Olostep x Dev Weekends, TecHub Pakistan, Lahore). Problem statement: **#5, Competitor Price Tracker**.
 
-- **Setup Watchlist**: Enter your brand name and competitor sale/new-arrivals URLs (add, edit, remove).
-- **Parallel "Check now" Scraping**: Scrapes all competitors in parallel on the server. If one storefront fails, its card displays a clear error while the remaining competitors complete.
-- **URL-Matched & Currency-Safe Diffing**: Stores one timestamped snapshot per competitor per check (`data/rivalwatch.json`), matches products by `product_url` (falling back to normalized `name + category` only when URL is absent), never mixes currencies, and detects new arrivals (`NEW`), removed products (`REMOVED`), price drops/rises, new discounts, and discount shifts (`% OFF`).
-- **Gemini Action Digest**: Summarizes ONLY the detected changes under 150 words with one practical suggested action per important shift.
-- **Dashboard & Discount Leader**: Displays the latest digest, a **"Who Is Discounting Most"** summary, competitor cards, and a filterable change feed.
-- **Demo Mode (`DEMO DATA`)**: Loads 5 days of seeded history for 3 fictional Lahore fashion brands (price war, new arrivals, removed products, mixed currencies, and unpublished prices) completely isolated from live mode.
+- **Live demo:** https://rivalwatch-eta.vercel.app
+- **Source:** https://github.com/nazeer-ahmed-cs/RivalWatch
+- **Demo video:** [ADD X / LINKEDIN LINK]
+- **Team:** [TEAM NAME], [YOUR NAME]
+
+> Tip: turn on **Demo Mode** in the app to see price drops, new arrivals and removed products on 5 days of seeded history.
+
+---
+
+## The problem
+
+A clothing brand owner has no easy way to know when a rival starts a sale, deepens a discount, or launches new arrivals. Checking competitor sites by hand every day is slow, and nobody does it consistently.
+
+## What RivalWatch does
+
+1. The owner adds competitor sale or new-arrival page URLs (pre-filled with Bareeze and Khaadi).
+2. **Run a fresh check** scrapes every page through Olostep and saves a timestamped snapshot, including product image URLs when the page exposes them.
+3. The app compares the latest snapshot with the previous one and detects:
+   - new arrivals
+   - removed products
+   - price drops and rises
+   - new discounts
+   - changes in discount percentage
+4. The server turns the detected changes into a deterministic digest under 150 words, with one practical suggested action. No external AI API or extra key is needed.
+5. The dashboard shows the digest, a card per competitor, a change feed (NEW / REMOVED / % OFF badges), and a "Who is discounting most" ranking by average discount across all tracked products. The hero shows real product photos when a snapshot has them, or clearly labelled illustrative images otherwise.
+
+Illustrative example of the alert format:
+
+> "Bareeze watch: 3 price drops, 1 new discount across 2 competitors. Bareeze cut Printed Lawn 3-Piece from USD 47.20 to USD 33.04. Action: review Bareeze's Pret pricing and consider a 30% promo or bundle on matching lines to protect share."
 
 ## How I use Olostep
 
-All Olostep calls run exclusively on the Node/Express server (`server/olostep.ts`) using `Authorization: Bearer <OLOSTEP_API_KEY>`, so the API key never reaches the browser:
+Olostep is the live data layer. Live tracking does not work without it. All calls run exclusively on the server using `Authorization: Bearer <OLOSTEP_API_KEY>`, so the key never reaches the browser.
 
-- **Scrape with `llm_extract` (`POST https://api.olostep.com/v1/scrapes`)**: Requests `formats: ["json"]` with an extraction prompt returning a structured `products` array (`name`, `product_url`, `current_price`, `original_price`, `currency`, `discount_percent`, `category`). A defensive server-side normalizer parses `result.json_content` and handles variant extractor keys (`price_usd`, `price_gbp`, `price_rs`, etc.).
-- **`wait_before_scraping: 5000`**: Waits 5 seconds for JavaScript-rendered Shopify, Magento, and custom fashion storefronts to hydrate product cards and sale badges before extracting.
-- **Snapshot diffing**: Each check appends a timestamped product snapshot per competitor and diffs it against the previous check to detect price drops/rises, new arrivals, removed items, and `% OFF` changes.
-- **Storefront currency & sample behavior (honest notes)**:
-  - Olostep does not currently provide a Pakistan proxy location, so international-aware Pakistani fashion storefronts often render prices in `USD` or `GBP` rather than `PKR`. RivalWatch preserves each storefront's displayed currency (`USD 47.20`, `GBP 35.00`, `PKR 4,990`), never converts currencies, and only compares prices when both snapshots share the same currency.
-  - A single page scrape typically extracts the first ~16 rendered products from the page, so RivalWatch treats each snapshot as a top-of-page product sample.
+| Olostep feature | How it is used |
+|---|---|
+| **Scrape** (`POST /v1/scrapes`) | One call per competitor page, every check. |
+| **`llm_extract` with `formats: ["json"]`** | Turns a messy storefront page into structured products: `name`, `product_url`, `image_url`, `current_price`, `original_price`, `currency`, `discount_percent`, `category`. No custom HTML parsers per site. |
+| **`wait_before_scraping`** (3000 ms, retry at 5000 ms) | Fashion storefronts render products with JavaScript. The first attempt waits 3 seconds for speed; if no usable products come back, the server retries once with a 5-second wait. |
 
-## Environment Variables
+Request used for every competitor:
 
-Copy `.env.example` to `.env` (ignored via `.gitignore`) and configure:
+```json
+{
+  "url_to_scrape": "<competitor page url>",
+  "formats": ["json"],
+  "wait_before_scraping": 3000,
+  "llm_extract": {
+    "prompt": "Return JSON with a products array. For each product include exactly these keys: name, product_url, image_url (absolute URL of the product photo, or null), current_price (number), original_price (number or null), currency (e.g. USD, GBP, PKR), discount_percent (number or null), category. Use null if not shown. Do not convert currencies."
+  }
+}
+```
 
-- `OLOSTEP_API_KEY` — Server-side API key for Olostep `/v1/scrapes`.
-- `GEMINI_API_KEY` — Server-side API key for Gemini digest generation.
-- `APP_URL` — Public URL of the deployed application.
+The response's `result.json_content` is a JSON string (objects are handled too), which the server parses and normalises. Relative image URLs are resolved against the page URL and only `http`/`https` images are kept.
 
-## Scripts
+### Design decisions that came from testing real sites
 
-- `npm run dev` — Start Express + Vite development server on port 3000.
-- `npm run build` — Build frontend bundle into `dist/`.
-- `npm run start` — Run production server (`node server.ts`).
+- **Match products by `product_url`, not by name.** Many Bareeze products are simply called "Printed", so name matching would mix them up.
+- **Never compare prices across currencies.** Olostep has no Pakistan location, so storefronts returned USD (Bareeze) and GBP (Khaadi). The app compares a product only against its own earlier price in the same currency, and always displays the currency next to the price.
+- **Null means null.** Some sites hide prices (for example, a restaurant site I tested first showed none). The extractor returns `null` instead of guessing, and the app shows "Price not shown" and never treats null as zero.
+- **The digest only sees real changes.** It is built only from the detected diff, so it cannot invent price moves.
+
+## Architecture
+
+```
+Browser (dashboard)
+   |
+   v
+Server routes: /api/scrape, /api/digest, /api/workspace
+   |            |
+   v            v
+Olostep API    Local digest generator
+   |
+   v
+Snapshot store -> diff engine -> digest
+```
+
+- API keys are read only from server-side environment variables. They never appear in front-end code or in this repo.
+- Deployed on Vercel. The same Express app runs locally and as a catch-all Vercel function (`api/[...path].ts`) in production.
+- Persistence: a private Vercel Blob store in production, a local JSON file (`data/rivalwatch.json`) in development, and an in-memory fallback if no Blob token is available.
+- Pushes to `main` auto-deploy through GitHub Actions (`.github/workflows/deploy.yml`).
+- Stack: React 19, Vite 8, Tailwind CSS 4, Express 4, TypeScript, Motion, lucide-react, and Vercel Blob. Digest generation is local and deterministic.
+
+## Demo Mode
+
+Live data only shows changes between two checks, so Demo Mode loads 5 days of seeded history for 3 fictional Lahore fashion brands (Zayra Studio, Noor & Loom Lahore, and Gulmohar Pret), including a price war, new arrivals, removed products, mixed currencies, and unpublished prices. It is clearly labelled **DEMO DATA** and never mixes with live data.
+
+## Run it locally
+
+```bash
+git clone https://github.com/nazeer-ahmed-cs/RivalWatch.git
+cd RivalWatch
+cp .env.example .env        # then add your own keys
+npm install
+npm run dev
+```
+
+The repo's `.npmrc` sets `legacy-peer-deps=true`, so the plain `npm install` above works.
+
+Environment variables:
+
+| Name | Purpose |
+|---|---|
+| `OLOSTEP_API_KEY` | Required. Olostep scraping (get one at olostep.com). |
+| `BLOB_READ_WRITE_TOKEN` | Optional locally; recommended in production. Enables persistence in Vercel Blob. Vercel injects this when a Blob store is connected. Without it, local dev uses `data/rivalwatch.json`. |
+
+No Gemini or other AI key is required.
+
+## Running it daily
+
+Checks run when you click **Run a fresh check**. The optional auto-refresh toggle only re-polls the saved workspace every 45 seconds; it does not start new scrapes.
+
+To run on a schedule without anyone clicking, call `POST /api/scrape` from Vercel Cron or a GitHub Actions schedule. Scheduled scraping is not configured in this repo yet.
+
+## Known limits (honest list)
+
+- **Sample, not the full catalogue.** Each scrape returns the products visible on the first load of the page, about 16 to 20 items. Stores that load more on scroll are only partly covered.
+- **Currency.** Olostep has no Pakistan location yet, so prices appear in the currency the storefront shows to its scrapers (USD, GBP). Comparisons stay valid because they are always same-currency.
+- **Real changes need two checks.** With one snapshot there is nothing to compare, which is why Demo Mode exists.
+- **Extraction is AI-based**, so field names or values can occasionally vary. The app normalises common variants and shows an error on a competitor's card if nothing usable comes back.
+- **Serverless time limit.** Live checks run inside a 60-second Vercel function; each competitor scrape times out at 55 seconds. A slow or bot-protected page can hit that limit.
+- **Images are best-effort.** When a page does not expose a usable product image, the hero falls back to clearly labelled illustrative stock photos.
+
+## What I would build next
+
+- Scheduled daily runs with email or WhatsApp digests
+- Scrolling and pagination for full-catalogue coverage (Olostep Crawl, Map and Batch)
+- Per-product price history charts from real data
+- Alert rules such as "tell me when any rival goes 30% or more off"
+
+## Disclaimer
+
+RivalWatch reads publicly available web pages. It is not affiliated with, endorsed by, or sponsored by any brand it tracks. Brand names belong to their owners.
+
+---
+
+Built in 24 hours for **Agents at Work** with **Olostep** and **Dev Weekends**.

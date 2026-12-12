@@ -1,6 +1,6 @@
 {
   "name": "RivalWatch",
-  "description": "Sale, price, and new-arrivals watcher for Pakistani fashion brands powered by Olostep and Gemini.",
+  "description": "Competitor price and new-arrivals tracker for fashion brands, powered by Olostep.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

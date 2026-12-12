@@ -259,7 +259,7 @@ app.post('/api/scrape', asyncRoute(async (req, res) => {
     null
   );
 
-  // Send ONLY the newly detected changes to Gemini
+  // Send ONLY the newly detected changes to the digest generator
   let digestError: string | undefined;
   const anySucceeded = results.some((r) => r.ok);
 
@@ -272,7 +272,7 @@ app.post('/api/scrape', asyncRoute(async (req, res) => {
         changeCount: newChanges.length,
       });
     } catch (err) {
-      digestError = err instanceof Error ? err.message : 'Failed to generate Gemini digest.';
+      digestError = err instanceof Error ? err.message : 'Failed to generate digest.';
     }
   }
 
