@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, RotateCcw, ShoppingBag } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowRight, Lock, RotateCcw, ShoppingBag } from 'lucide-react';
 import { ChangeTimeline } from './components/ChangeTimeline';
 import { CompetitorCard } from './components/CompetitorCard';
 import { DigestPanel } from './components/DigestPanel';
@@ -9,21 +9,52 @@ import { ProductSnapshotModal } from './components/ProductSnapshotModal';
 import { SetupView } from './components/SetupView';
 import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from './types';
 
+type PendingLiveAction =
+  | { type: 'scrape'; competitorId?: string }
+  | { type: 'digest' };
+
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('setup');
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [isChecking, setIsChecking] = useState(false);
   const [isRefreshingDigest, setIsRefreshingDigest] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
   const [inspectingCompetitor, setInspectingCompetitor] = useState<Competitor | null>(null);
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'info' | 'error';
     text: string;
   } | null>(null);
 
+  // Kept strictly in React state memory
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [passcodeDraft, setPasscodeDraft] = useState('');
+  const [passcodeModalOpen, setPasscodeModalOpen] = useState(false);
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const pendingActionRef = useRef<PendingLiveAction | null>(null);
+
   useEffect(() => {
     fetchWorkspace();
   }, []);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      refreshWorkspaceSilently();
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh]);
+
+  async function refreshWorkspaceSilently() {
+    try {
+      const res = await fetch('/api/workspace');
+      if (!res.ok) return;
+      const data = (await res.json()) as WorkspaceState;
+      setWorkspace(data);
+    } catch {
+      // Ignore background poll failures
+    }
+  }
 
   async function fetchWorkspace() {
     setLoadingInitial(true);
@@ -127,21 +158,50 @@ export default function App() {
     await handleCheckNow(target.id);
   }
 
-  async function handleCheckNow(competitorId?: string) {
+  function promptForPasscode(action: PendingLiveAction, errorMsg?: string) {
+    pendingActionRef.current = action;
+    setPasscodeDraft('');
+    setPasscodeError(errorMsg ?? null);
+    setPasscodeModalOpen(true);
+  }
+
+  async function handleCheckNow(competitorId?: string, passcodeOverride?: string) {
     if (!workspace || workspace.competitors.length === 0) {
       setActiveTab('setup');
+      return;
+    }
+
+    const activePasscode = passcodeOverride ?? adminPasscode;
+    if (!workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
+      promptForPasscode({ type: 'scrape', competitorId });
       return;
     }
 
     setIsChecking(true);
     setBannerMessage(null);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (!workspace.isDemo && activePasscode) {
+        headers['X-Admin-Passcode'] = activePasscode;
+      }
+
       const res = await fetch('/api/scrape', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(competitorId ? { competitorId } : {}),
       });
-      const data = (await res.json()) as CheckNowResponse & { error?: string };
+      const data = (await res.json()) as CheckNowResponse & {
+        error?: string;
+        passcodeRequired?: boolean;
+      };
+      if (res.status === 401 && data.passcodeRequired && !workspace.isDemo) {
+        setAdminPasscode('');
+        promptForPasscode(
+          { type: 'scrape', competitorId },
+          activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+        );
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || 'Check failed.');
       }
@@ -180,12 +240,35 @@ export default function App() {
     }
   }
 
-  async function handleRefreshDigest() {
+  async function handleRefreshDigest(passcodeOverride?: string) {
+    const activePasscode = passcodeOverride ?? adminPasscode;
+    if (workspace && !workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
+      promptForPasscode({ type: 'digest' });
+      return;
+    }
+
     setIsRefreshingDigest(true);
     setBannerMessage(null);
     try {
-      const res = await fetch('/api/digest', { method: 'POST' });
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (workspace && !workspace.isDemo && activePasscode) {
+        headers['X-Admin-Passcode'] = activePasscode;
+      }
+
+      const res = await fetch('/api/digest', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({}),
+      });
       const data = await res.json();
+      if (res.status === 401 && data.passcodeRequired && workspace && !workspace.isDemo) {
+        setAdminPasscode('');
+        promptForPasscode(
+          { type: 'digest' },
+          activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+        );
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || 'Could not refresh digest.');
       }
@@ -197,6 +280,25 @@ export default function App() {
       });
     } finally {
       setIsRefreshingDigest(false);
+    }
+  }
+
+  async function handleSubmitPasscode(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = passcodeDraft.trim();
+    if (!cleaned) {
+      setPasscodeError('Please enter the passcode.');
+      return;
+    }
+    setAdminPasscode(cleaned);
+    setPasscodeError(null);
+    setPasscodeModalOpen(false);
+    const pending = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (pending?.type === 'scrape') {
+      await handleCheckNow(pending.competitorId, cleaned);
+    } else if (pending?.type === 'digest') {
+      await handleRefreshDigest(cleaned);
     }
   }
 
@@ -219,6 +321,8 @@ export default function App() {
         onCheckNow={() => handleCheckNow()}
         isChecking={isChecking}
         canCheckNow={Boolean(workspace && workspace.competitors.length > 0)}
+        autoRefresh={autoRefresh}
+        onToggleAutoRefresh={() => setAutoRefresh((prev) => !prev)}
       />
 
       {/* Brand Context & Demo Mode Bar */}
@@ -384,7 +488,7 @@ export default function App() {
             <DigestPanel
               digest={workspace.digest}
               brandName={workspace.profile.name}
-              onRefreshDigest={handleRefreshDigest}
+              onRefreshDigest={() => handleRefreshDigest()}
               isRefreshing={isRefreshingDigest}
               hasSnapshots={workspace.snapshots.length > 0}
             />
@@ -446,6 +550,79 @@ export default function App() {
         snapshot={inspectingSnapshot}
         onClose={() => setInspectingCompetitor(null)}
       />
+
+      {passcodeModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="passcode-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-sm"
+          onClick={() => {
+            setPasscodeModalOpen(false);
+            pendingActionRef.current = null;
+          }}
+        >
+          <form
+            onSubmit={handleSubmitPasscode}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-6 shadow-lift space-y-4"
+          >
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#881337]/10 text-[#881337]">
+                <Lock className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 id="passcode-modal-title" className="font-display text-lg font-bold text-stone-900">
+                  Live Check Passcode
+                </h2>
+                <p className="text-xs text-stone-500">
+                  Enter the admin passcode once for this session to run live checks.
+                </p>
+              </div>
+            </div>
+
+            {passcodeError && (
+              <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {passcodeError}
+              </p>
+            )}
+
+            <div>
+              <label htmlFor="admin-passcode-input" className="sr-only">
+                Passcode
+              </label>
+              <input
+                id="admin-passcode-input"
+                type="password"
+                autoFocus
+                value={passcodeDraft}
+                onChange={(e) => setPasscodeDraft(e.target.value)}
+                placeholder="Enter passcode"
+                className="w-full rounded-lg border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPasscodeModalOpen(false);
+                  pendingActionRef.current = null;
+                }}
+                className="rounded-lg px-3.5 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-[#881337] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6D0E2B] cursor-pointer"
+              >
+                Continue
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

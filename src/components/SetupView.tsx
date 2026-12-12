@@ -114,7 +114,7 @@ export function SetupView({
   const filledRowsCount = rows.filter((r) => r.name.trim() || r.url.trim()).length;
 
   const handleAddRow = () => {
-    if (rows.length >= 6) return;
+    if (rows.length >= 5) return;
     setRows((prev) => [...prev, { uid: nextUid(), name: '', url: '' }]);
   };
 
@@ -146,6 +146,17 @@ export function SetupView({
     }
 
     const nonEmptyRows = rows.filter((r) => r.name.trim() || r.url.trim());
+    if (nonEmptyRows.length > 5) {
+      setSaveError('You can track up to 5 competitor URLs.');
+      return;
+    }
+    const invalidRow = nonEmptyRows.find(
+      (r) => !r.url.trim().toLowerCase().startsWith('https://')
+    );
+    if (invalidRow) {
+      setSaveError('Competitor URLs must start with https://');
+      return;
+    }
     const targetNonEmptyIndex = nonEmptyRows.indexOf(row);
 
     setCheckingRowIndex(index);
@@ -177,6 +188,14 @@ export function SetupView({
     }
     if (nonEmptyRows.length === 0) {
       setSaveError('Add at least 1 competitor sale or new-arrivals URL.');
+      return;
+    }
+    if (nonEmptyRows.length > 5) {
+      setSaveError('You can track up to 5 competitor URLs.');
+      return;
+    }
+    if (nonEmptyRows.some((r) => !r.url.trim().toLowerCase().startsWith('https://'))) {
+      setSaveError('Competitor URLs must start with https://');
       return;
     }
 
@@ -266,6 +285,7 @@ export function SetupView({
             <input
               id="owner-brand-name"
               type="text"
+              maxLength={60}
               value={brandName}
               onChange={(e) => setBrandName(e.target.value)}
               placeholder="e.g. Sadaf Atelier"
@@ -281,14 +301,14 @@ export function SetupView({
                 Competitor sale / new-arrivals pages
               </h3>
               <p className="text-xs text-stone-500 tabular-nums">
-                {filledRowsCount} of 6 competitor URLs configured
+                {filledRowsCount} of 5 competitor URLs configured
               </p>
             </div>
 
             <button
               type="button"
               onClick={handleAddRow}
-              disabled={rows.length >= 6}
+              disabled={rows.length >= 5}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -319,6 +339,7 @@ export function SetupView({
                         </span>
                         <input
                           type="text"
+                          maxLength={60}
                           value={row.name}
                           onChange={(e) => handleUpdateRow(index, 'name', e.target.value)}
                           placeholder="Brand name (e.g. Bareeze)"
@@ -327,6 +348,7 @@ export function SetupView({
                         />
                         <input
                           type="url"
+                          maxLength={299}
                           value={row.url}
                           onChange={(e) => handleUpdateRow(index, 'url', e.target.value)}
                           placeholder="https://www.bareeze.com/sale"

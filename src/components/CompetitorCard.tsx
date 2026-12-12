@@ -2,7 +2,7 @@ import { AlertTriangle, ExternalLink, Package, RefreshCw, TrendingDown } from 'l
 import { motion } from 'motion/react';
 import type { CheckSnapshot, Competitor } from '../types';
 import { brandCover, brandMonogram } from '../utils/imagery';
-import { extractHostname, formatRelativeTime } from '../utils/format';
+import { extractHostname, formatRelativeTime, safeHttpsUrl } from '../utils/format';
 import { AnimatedNumber, EASE } from './motion';
 
 interface CompetitorCardProps {
@@ -63,15 +63,19 @@ export function CompetitorCard({
               <h3 className="truncate font-display text-base font-bold leading-tight text-white">
                 {competitor.name}
               </h3>
-              <a
-                href={competitor.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex max-w-full items-center gap-1 text-[11px] text-white/75 transition-colors hover:text-white"
-              >
-                <span className="truncate">{host}</span>
-                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-              </a>
+              {safeHttpsUrl(competitor.url) ? (
+                <a
+                  href={safeHttpsUrl(competitor.url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex max-w-full items-center gap-1 text-[11px] text-white/75 transition-colors hover:text-white"
+                >
+                  <span className="truncate">{host}</span>
+                  <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                </a>
+              ) : (
+                <span className="truncate text-[11px] text-white/75">{host}</span>
+              )}
             </div>
           </div>
 

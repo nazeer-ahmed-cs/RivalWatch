@@ -28,8 +28,14 @@ let lock: Promise<unknown> = Promise.resolve();
 interface PersistedData {
   version: number;
   demoMode: boolean;
+  dailyScrapeDate: string;
+  dailyLiveScrapeCount: number;
   live: WorkspaceState;
   demo: WorkspaceState | null;
+}
+
+function currentUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function createDefaultLiveWorkspace(): WorkspaceState {
@@ -66,6 +72,8 @@ function createInitialStore(): PersistedData {
   return {
     version: STORE_VERSION,
     demoMode: false,
+    dailyScrapeDate: currentUtcDate(),
+    dailyLiveScrapeCount: 0,
     live: createDefaultLiveWorkspace(),
     demo: null,
   };
@@ -76,9 +84,21 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
     return createInitialStore();
   }
 
+  const today = currentUtcDate();
+  const sameDay = parsed.dailyScrapeDate === today;
+  const count =
+    sameDay &&
+    typeof parsed.dailyLiveScrapeCount === 'number' &&
+    Number.isFinite(parsed.dailyLiveScrapeCount) &&
+    parsed.dailyLiveScrapeCount >= 0
+      ? Math.floor(parsed.dailyLiveScrapeCount)
+      : 0;
+
   return {
     version: STORE_VERSION,
     demoMode: Boolean(parsed.demoMode),
+    dailyScrapeDate: today,
+    dailyLiveScrapeCount: count,
     live: parsed.live ?? createDefaultLiveWorkspace(),
     demo: parsed.demo ?? null,
   };
@@ -221,6 +241,39 @@ export function resetDemoWorkspace(): Promise<WorkspaceState> {
     store.demoMode = true;
     await writeStore(store);
     return activeFromStore(store);
+  });
+}
+
+export function tryConsumeDailyLiveScrapes(
+  requestedCount: number,
+  maxDailyScrapes: number
+): Promise<{ allowed: boolean; used: number; limit: number; remaining: number }> {
+  return withLock(async () => {
+    const store = await readStore();
+    const today = currentUtcDate();
+    if (store.dailyScrapeDate !== today) {
+      store.dailyScrapeDate = today;
+      store.dailyLiveScrapeCount = 0;
+    }
+
+    const used = store.dailyLiveScrapeCount;
+    if (used + requestedCount > maxDailyScrapes) {
+      return {
+        allowed: false,
+        used,
+        limit: maxDailyScrapes,
+        remaining: Math.max(0, maxDailyScrapes - used),
+      };
+    }
+
+    store.dailyLiveScrapeCount = used + requestedCount;
+    await writeStore(store);
+    return {
+      allowed: true,
+      used: store.dailyLiveScrapeCount,
+      limit: maxDailyScrapes,
+      remaining: Math.max(0, maxDailyScrapes - store.dailyLiveScrapeCount),
+    };
   });
 }
 

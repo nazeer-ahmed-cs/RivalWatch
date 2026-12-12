@@ -61,3 +61,15 @@ export function extractHostname(rawUrl: string): string {
     return rawUrl;
   }
 }
+
+export function safeHttpsUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.startsWith('https://')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}

@@ -1,7 +1,10 @@
 import type { ProductItem } from '../src/types.ts';
-import { validatePublicHttpUrl } from './urlGuard.ts';
+import { sanitizePlainText, validatePublicHttpsUrl } from './urlGuard.ts';
 
 const OLOSTEP_SCRAPES_URL = 'https://api.olostep.com/v1/scrapes';
+const MAX_PRODUCTS_PER_SCRAPE = 100;
+const MAX_PRODUCT_NAME_LENGTH = 120;
+const MAX_CATEGORY_LENGTH = 60;
 
 interface OlostepScrapeResponse {
   id?: string;
@@ -10,8 +13,6 @@ interface OlostepScrapeResponse {
     json_content?: string | Record<string, unknown> | null;
     json_hosted_url?: string | null;
   };
-  message?: string;
-  error?: string;
 }
 
 const CURRENT_PRICE_KEYS = [
@@ -50,23 +51,39 @@ const ORIGINAL_PRICE_KEYS = [
 function getOlostepApiKey(): string {
   const key = process.env.OLOSTEP_API_KEY?.trim();
   if (!key || key === 'MY_OLOSTEP_API_KEY') {
-    throw new Error(
-      'OLOSTEP_API_KEY is not configured. Add it in Settings > Secrets to enable live scraping.'
-    );
+    throw new Error('Scrape service is not configured on the server.');
   }
   return key;
 }
 
-function normalizeCurrencyCode(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const upper = raw.trim().toUpperCase();
-  if (!upper) return null;
-  if (upper === 'RS' || upper === 'RS.' || upper === 'PKR' || upper === '₨') return 'PKR';
-  if (upper === 'USD' || upper === '$' || upper === 'US$') return 'USD';
-  if (upper === 'GBP' || upper === '£') return 'GBP';
-  if (upper === 'EUR' || upper === '€') return 'EUR';
-  if (/^[A-Z]{3}$/.test(upper)) return upper;
-  return null;
+function normalizeCurrencyCode(raw: unknown): {
+  valid: boolean;
+  code: string | null;
+} {
+  if (raw === null || raw === undefined) {
+    return { valid: true, code: null };
+  }
+  if (typeof raw !== 'string') {
+    return { valid: false, code: null };
+  }
+  const upper = sanitizePlainText(raw, 16).toUpperCase();
+  if (!upper) return { valid: true, code: null };
+  if (upper === 'RS' || upper === 'RS.' || upper === 'PKR' || upper === '₨') {
+    return { valid: true, code: 'PKR' };
+  }
+  if (upper === 'USD' || upper === '$' || upper === 'US$') {
+    return { valid: true, code: 'USD' };
+  }
+  if (upper === 'GBP' || upper === '£') {
+    return { valid: true, code: 'GBP' };
+  }
+  if (upper === 'EUR' || upper === '€') {
+    return { valid: true, code: 'EUR' };
+  }
+  if (/^[A-Z]{3}$/.test(upper)) {
+    return { valid: true, code: upper };
+  }
+  return { valid: false, code: null };
 }
 
 function inferCurrencyFromKey(key: string): string | null {
@@ -86,42 +103,56 @@ function inferCurrencyFromText(text: string): string | null {
   return null;
 }
 
-function parsePriceValue(raw: unknown): { value: number | null; inferredCurrency: string | null } {
+function parsePriceValue(raw: unknown): {
+  valid: boolean;
+  value: number | null;
+  inferredCurrency: string | null;
+} {
   if (raw === null || raw === undefined) {
-    return { value: null, inferredCurrency: null };
+    return { valid: true, value: null, inferredCurrency: null };
   }
   if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw <= 0) {
-      return { value: null, inferredCurrency: null };
+    if (!Number.isFinite(raw) || raw < 0 || raw > 1_000_000_000) {
+      return { valid: false, value: null, inferredCurrency: null };
     }
-    return { value: Math.round(raw * 100) / 100, inferredCurrency: null };
+    if (raw === 0) {
+      return { valid: true, value: null, inferredCurrency: null };
+    }
+    return { valid: true, value: Math.round(raw * 100) / 100, inferredCurrency: null };
   }
   if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) return { value: null, inferredCurrency: null };
+    const trimmed = sanitizePlainText(raw, 64);
+    if (!trimmed) return { valid: true, value: null, inferredCurrency: null };
     const inferredCurrency = inferCurrencyFromText(trimmed);
     const cleaned = trimmed.replace(/,/g, '');
-    const match = cleaned.match(/\d+(\.\d+)?/);
-    if (!match) return { value: null, inferredCurrency };
+    const match = cleaned.match(/-?\d+(\.\d+)?/);
+    if (!match) return { valid: true, value: null, inferredCurrency };
     const num = Number(match[0]);
-    if (!Number.isFinite(num) || num <= 0) {
-      return { value: null, inferredCurrency };
+    if (!Number.isFinite(num) || num < 0 || num > 1_000_000_000) {
+      return { valid: false, value: null, inferredCurrency };
     }
-    return { value: Math.round(num * 100) / 100, inferredCurrency };
+    if (num === 0) {
+      return { valid: true, value: null, inferredCurrency };
+    }
+    return { valid: true, value: Math.round(num * 100) / 100, inferredCurrency };
   }
-  return { value: null, inferredCurrency: null };
+  return { valid: false, value: null, inferredCurrency: null };
 }
 
 function extractPriceFromKeys(
   record: Record<string, unknown>,
   candidateKeys: string[],
   fallbackPattern: RegExp
-): { price: number | null; currency: string | null } {
+): { valid: boolean; price: number | null; currency: string | null } {
   for (const key of candidateKeys) {
     if (key in record && record[key] !== undefined && record[key] !== null) {
       const parsed = parsePriceValue(record[key]);
+      if (!parsed.valid) {
+        return { valid: false, price: null, currency: null };
+      }
       if (parsed.value !== null) {
         return {
+          valid: true,
           price: parsed.value,
           currency: parsed.inferredCurrency || inferCurrencyFromKey(key),
         };
@@ -129,12 +160,15 @@ function extractPriceFromKeys(
     }
   }
 
-  // Fallback scan for any other price-like property name
   for (const [key, val] of Object.entries(record)) {
     if (fallbackPattern.test(key) && val !== undefined && val !== null) {
       const parsed = parsePriceValue(val);
+      if (!parsed.valid) {
+        return { valid: false, price: null, currency: null };
+      }
       if (parsed.value !== null) {
         return {
+          valid: true,
           price: parsed.value,
           currency: parsed.inferredCurrency || inferCurrencyFromKey(key),
         };
@@ -142,32 +176,40 @@ function extractPriceFromKeys(
     }
   }
 
-  return { price: null, currency: null };
+  return { valid: true, price: null, currency: null };
 }
 
-function parseDiscountPercent(raw: unknown): number | null {
-  if (raw === null || raw === undefined) return null;
+function parseDiscountPercent(raw: unknown): { valid: boolean; value: number | null } {
+  if (raw === null || raw === undefined) return { valid: true, value: null };
   if (typeof raw === 'number') {
-    if (!Number.isFinite(raw) || raw <= 0 || raw >= 100) return null;
-    return Math.round(raw);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) {
+      return { valid: false, value: null };
+    }
+    const rounded = Math.round(raw);
+    return { valid: true, value: rounded === 0 ? null : rounded };
   }
   if (typeof raw === 'string') {
-    const match = raw.match(/\d+(\.\d+)?/);
-    if (!match) return null;
-    const num = Math.round(Number(match[0]));
-    if (!Number.isFinite(num) || num <= 0 || num >= 100) return null;
-    return num;
+    const trimmed = sanitizePlainText(raw, 32);
+    if (!trimmed) return { valid: true, value: null };
+    const match = trimmed.match(/-?\d+(\.\d+)?/);
+    if (!match) return { valid: false, value: null };
+    const num = Number(match[0]);
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+      return { valid: false, value: null };
+    }
+    const rounded = Math.round(num);
+    return { valid: true, value: rounded === 0 ? null : rounded };
   }
-  return null;
+  return { valid: false, value: null };
 }
 
 function normalizeProductUrl(rawUrl: unknown, pageUrl: string): string | null {
   if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
+  const trimmed = sanitizePlainText(rawUrl, 1000);
   if (!trimmed) return null;
   try {
     const resolved = new URL(trimmed, pageUrl);
-    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+    if (resolved.protocol !== 'https:') {
       return null;
     }
     return resolved.toString();
@@ -178,11 +220,11 @@ function normalizeProductUrl(rawUrl: unknown, pageUrl: string): string | null {
 
 function normalizeImageUrl(rawImage: unknown, pageUrl: string): string | null {
   if (typeof rawImage === 'string') {
-    const trimmed = rawImage.trim();
+    const trimmed = sanitizePlainText(rawImage, 1000);
     if (!trimmed) return null;
     try {
       const resolved = new URL(trimmed, pageUrl);
-      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+      if (resolved.protocol !== 'https:') {
         return null;
       }
       return resolved.toString();
@@ -231,7 +273,7 @@ export function normalizeExtractedProducts(
       if (startIdx !== -1 && endIdx > startIdx) {
         parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
       } else {
-        throw new Error('Invalid JSON in json_content');
+        throw new Error('Invalid structured product payload.');
       }
     }
   }
@@ -250,11 +292,15 @@ export function normalizeExtractedProducts(
   const seenKeys = new Set<string>();
 
   for (const item of rawList) {
+    if (normalized.length >= MAX_PRODUCTS_PER_SCRAPE) break;
     if (!item || typeof item !== 'object') continue;
     const record = item as Record<string, unknown>;
 
     const rawName = record.name ?? record.title ?? record.product_name;
-    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    const name =
+      typeof rawName === 'string'
+        ? sanitizePlainText(rawName, MAX_PRODUCT_NAME_LENGTH)
+        : '';
     if (!name) continue;
 
     const productUrl = normalizeProductUrl(
@@ -273,8 +319,8 @@ export function normalizeExtractedProducts(
 
     const rawCategory = record.category ?? record.collection ?? record.department;
     const category =
-      typeof rawCategory === 'string' && rawCategory.trim()
-        ? rawCategory.trim()
+      typeof rawCategory === 'string'
+        ? sanitizePlainText(rawCategory, MAX_CATEGORY_LENGTH) || 'Apparel'
         : 'Apparel';
 
     const currentExtracted = extractPriceFromKeys(
@@ -282,27 +328,39 @@ export function normalizeExtractedProducts(
       CURRENT_PRICE_KEYS,
       /^(current_?)?price(_[a-z]+)?$|^sale_?price(_[a-z]+)?$/i
     );
+    if (!currentExtracted.valid) continue;
+
     const originalExtracted = extractPriceFromKeys(
       record,
       ORIGINAL_PRICE_KEYS,
       /^(original|was|regular|compare_at|old)_?price(_[a-z]+)?$/i
     );
+    if (!originalExtracted.valid) continue;
 
-    const explicitCurrency = normalizeCurrencyCode(
-      record.currency ?? record.currency_code
-    );
+    const rawCurrency = record.currency ?? record.currency_code;
+    const explicitCurrency = normalizeCurrencyCode(rawCurrency);
+    if (!explicitCurrency.valid) continue;
+
     const currency =
-      explicitCurrency ||
+      explicitCurrency.code ||
       currentExtracted.currency ||
       originalExtracted.currency ||
       null;
 
+    if (currency !== null && !/^[A-Z]{3}$/.test(currency)) continue;
+
     const currentPrice = currentExtracted.price;
     const originalPrice = originalExtracted.price;
 
-    let discountPercent = parseDiscountPercent(
-      record.discount_percent ?? record.discount_percentage ?? record.discount ?? record.off_percent
+    const parsedDiscount = parseDiscountPercent(
+      record.discount_percent ??
+        record.discount_percentage ??
+        record.discount ??
+        record.off_percent
     );
+    if (!parsedDiscount.valid) continue;
+
+    let discountPercent = parsedDiscount.value;
 
     if (
       discountPercent === null &&
@@ -311,7 +369,7 @@ export function normalizeExtractedProducts(
       originalPrice > currentPrice
     ) {
       const computed = Math.round(((originalPrice - currentPrice) / originalPrice) * 100);
-      if (computed > 0 && computed < 100) {
+      if (computed > 0 && computed <= 100) {
         discountPercent = computed;
       }
     }
@@ -364,17 +422,19 @@ async function runOlostepScrape(
     signal,
   });
 
-  const data = (await response.json().catch(() => ({}))) as OlostepScrapeResponse;
-
   if (!response.ok) {
-    const detail = data.message || data.error || `HTTP ${response.status}`;
-    throw new Error(`Olostep scrape failed (${detail})`);
+    console.error(`[olostep] Upstream scrape failed with HTTP ${response.status}`);
+    throw new Error('Scrape failed for this competitor.');
   }
+
+  const data = (await response.json().catch(() => ({}))) as OlostepScrapeResponse;
 
   let jsonContent: string | Record<string, unknown> | null = data.result?.json_content ?? null;
 
   if (!jsonContent && data.result?.json_hosted_url) {
-    const hostedCheck = validatePublicHttpUrl(data.result.json_hosted_url);
+    const hostedCheck = validatePublicHttpsUrl(data.result.json_hosted_url, {
+      maxLength: 2048,
+    });
     if (hostedCheck.valid) {
       const hostedRes = await fetch(hostedCheck.url, { signal });
       if (hostedRes.ok) {
@@ -384,22 +444,20 @@ async function runOlostepScrape(
   }
 
   if (!jsonContent) {
-    throw new Error(
-      'Olostep returned no structured JSON for this page. Verify the sale or new-arrivals URL loads publicly.'
-    );
+    throw new Error('Scrape failed for this competitor.');
   }
 
   try {
     return normalizeExtractedProducts(jsonContent, url);
   } catch {
-    throw new Error('Could not parse Olostep json_content into usable product records.');
+    throw new Error('Scrape failed for this competitor.');
   }
 }
 
 export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
   products: ProductItem[];
 }> {
-  const checked = validatePublicHttpUrl(targetUrl);
+  const checked = validatePublicHttpsUrl(targetUrl);
   if (!checked.valid) {
     throw new Error(checked.error);
   }
@@ -422,14 +480,19 @@ export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
       }
     }
 
-    throw new Error(
-      'No usable product records were found on this page. Try a direct collection, sale, or new-arrivals URL.'
-    );
+    throw new Error('No usable product records were found for this competitor.');
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Scrape request timed out after 55 seconds.');
+      throw new Error('Scrape timed out for this competitor.');
     }
-    throw err;
+    if (
+      err instanceof Error &&
+      (err.message === 'No usable product records were found for this competitor.' ||
+        err.message === 'Scrape service is not configured on the server.')
+    ) {
+      throw err;
+    }
+    throw new Error('Scrape failed for this competitor.');
   } finally {
     clearTimeout(timeout);
   }

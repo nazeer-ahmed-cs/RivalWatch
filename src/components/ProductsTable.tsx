@@ -1,7 +1,7 @@
 import { ExternalLink, ImageOff } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ProductItem } from '../types';
-import { formatCurrencyPrice } from '../utils/format';
+import { formatCurrencyPrice, safeHttpsUrl } from '../utils/format';
 import { productImage } from '../utils/imagery';
 
 interface ProductsTableProps {
@@ -41,6 +41,9 @@ export function ProductsTable({ products }: ProductsTableProps) {
               const currentFormatted = formatCurrencyPrice(product.currentPrice, product.currency);
               const hasOriginal =
                 product.originalPrice !== null && product.originalPrice !== undefined;
+              const safeProductHref = safeHttpsUrl(product.productUrl);
+              const fallbackThumb = productImage(product.name, product.category, 120, 150);
+              const safeProductThumb = safeHttpsUrl(product.imageUrl) ?? fallbackThumb;
 
               return (
                 <motion.tr
@@ -54,16 +57,23 @@ export function ProductsTable({ products }: ProductsTableProps) {
                     <div className="flex items-center gap-3">
                       <span className="relative h-14 w-11 shrink-0 overflow-hidden rounded-lg bg-stone-100 ring-1 ring-stone-200/70">
                         <img
-                          src={productImage(product.name, product.category, 120, 150)}
+                          src={safeProductThumb}
                           alt=""
                           loading="lazy"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.src !== fallbackThumb) {
+                              img.src = fallbackThumb;
+                            }
+                          }}
                           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
                         />
                       </span>
                       <div className="min-w-0">
-                        {product.productUrl ? (
+                        {safeProductHref ? (
                           <a
-                            href={product.productUrl}
+                            href={safeProductHref}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 font-medium text-stone-900 hover:text-[#881337]"

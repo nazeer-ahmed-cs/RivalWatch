@@ -68,6 +68,7 @@ export interface WorkspaceState {
   changes: PriceChange[];
   digest: DigestReport | null;
   isDemo: boolean;
+  adminPasscodeRequired?: boolean;
 }
 
 export interface CheckNowResponse {

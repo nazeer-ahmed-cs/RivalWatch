@@ -1,22 +1,235 @@
+import crypto from 'crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import type { CheckNowResponse, CheckSnapshot, Competitor, PriceChange } from '../src/types.ts';
+import { z } from 'zod';
+import type {
+  CheckNowResponse,
+  CheckSnapshot,
+  Competitor,
+  PriceChange,
+  WorkspaceState,
+} from '../src/types.ts';
 import { diffSnapshots } from './diffEngine.ts';
-import { generateDigestFromChanges } from './gemini.ts';
+import { buildDemoDigestSummary, generateDigestFromChanges } from './gemini.ts';
 import { scrapeProductsWithOlostep } from './olostep.ts';
+import { IpRateLimiter } from './rateLimit.ts';
 import {
   appendCheckResults,
   getActiveWorkspace,
   resetDemoWorkspace,
   saveDigest,
   setDemoMode,
+  tryConsumeDailyLiveScrapes,
   updateWorkspaceSetup,
 } from './store.ts';
-import { validatePublicHttpUrl } from './urlGuard.ts';
+import { sanitizePlainText, stripControlChars, validatePublicHttpsUrl } from './urlGuard.ts';
 
 export const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
-app.use(express.json({ limit: '1mb' }));
+const TEN_MINUTES_MS = 10 * 60 * 1000;
+const scrapeIpLimiter = new IpRateLimiter(5, TEN_MINUTES_MS);
+const digestIpLimiter = new IpRateLimiter(10, TEN_MINUTES_MS);
+
+const IS_PROD_CSP =
+  process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+
+const IS_VERCEL_PRODUCTION =
+  Boolean(process.env.VERCEL) &&
+  process.env.NODE_ENV === 'production' &&
+  (!process.env.VERCEL_ENV || process.env.VERCEL_ENV === 'production');
+
+const CSP_HEADER = [
+  "default-src 'self'",
+  IS_PROD_CSP ? "script-src 'self'" : "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' https: data:",
+  IS_PROD_CSP ? "connect-src 'self'" : "connect-src 'self' ws: wss:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  IS_VERCEL_PRODUCTION
+    ? "frame-ancestors 'none'"
+    : "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+].join('; ');
+
+function getMaxDailyScrapes(): number {
+  const raw = process.env.MAX_DAILY_SCRAPES?.trim();
+  if (!raw) return 100;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return 100;
+  return Math.floor(parsed);
+}
+
+function getConfiguredPasscode(): string | null {
+  const value = process.env.ADMIN_PASSCODE?.trim();
+  return value ? value : null;
+}
+
+function isValidAdminPasscode(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const providedHash = crypto.createHash('sha256').update(provided).digest();
+  const expectedHash = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
+function extractPasscodeFromRequest(req: Request): string | undefined {
+  const headerPasscode = req.header('x-admin-passcode')?.trim();
+  if (headerPasscode) return headerPasscode;
+
+  const authHeader = req.header('authorization')?.trim();
+  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return undefined;
+}
+
+function withWorkspaceMeta(workspace: WorkspaceState): WorkspaceState {
+  return {
+    ...workspace,
+    adminPasscodeRequired: Boolean(getConfiguredPasscode()),
+  };
+}
+
+function getClientIp(req: Request): string {
+  const forwarded = req.header('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function isSameOriginApiRequest(req: Request): boolean {
+  const fetchSite = req.header('sec-fetch-site')?.trim().toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return false;
+  }
+
+  const origin = req.header('origin')?.trim();
+  if (!origin) {
+    return true;
+  }
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  const allowedOrigins = new Set<string>();
+  const host = (req.header('x-forwarded-host') || req.header('host') || '').split(',')[0]?.trim();
+  if (host) {
+    allowedOrigins.add(`http://${host.toLowerCase()}`);
+    allowedOrigins.add(`https://${host.toLowerCase()}`);
+  }
+
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      allowedOrigins.add(new URL(appUrl).origin.toLowerCase());
+    } catch {
+      // Ignore invalid APP_URL
+    }
+  }
+
+  return allowedOrigins.has(parsedOrigin.origin.toLowerCase());
+}
+
+// Security headers on all responses
+app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP_HEADER);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (IS_VERCEL_PRODUCTION) {
+    res.setHeader('X-Frame-Options', 'DENY');
+  }
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// API origin guard, CORS block, and minimal audit logging
+app.use('/api', (req, res, next) => {
+  const startedAt = Date.now();
+  res.locals.logCompetitor = undefined;
+
+  res.on('finish', () => {
+    const entry = {
+      route: (req.originalUrl || req.path).split('?')[0],
+      status: res.statusCode,
+      durationMs: Date.now() - startedAt,
+      competitor: typeof res.locals.logCompetitor === 'string' ? res.locals.logCompetitor : undefined,
+    };
+    console.log(JSON.stringify(entry));
+  });
+
+  if (req.method === 'OPTIONS') {
+    res.status(405).json({ error: 'Method not allowed.' });
+    return;
+  }
+
+  if (!isSameOriginApiRequest(req)) {
+    res.status(403).json({ error: 'Cross-origin API requests are not allowed.' });
+    return;
+  }
+
+  next();
+});
+
+app.use(express.json({ limit: '20kb' }));
+
+const DemoModeSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    reset: z.boolean().optional(),
+  })
+  .strict();
+
+const SetupCompetitorSchema = z
+  .object({
+    id: z.string().trim().min(1).max(100).optional(),
+    name: z
+      .string()
+      .refine((v) => !/[\x00-\x1F\x7F]/.test(v), 'Competitor name contains invalid characters.')
+      .transform((v) => sanitizePlainText(v, 60))
+      .refine((v) => v.length >= 1, 'Each competitor needs a brand name.')
+      .refine((v) => v.length <= 60, 'Competitor name must be 60 characters or fewer.'),
+    url: z
+      .string()
+      .transform((v) => stripControlChars(v).trim())
+      .refine((v) => v.length >= 1, 'Each competitor needs an https:// URL.')
+      .refine((v) => v.length < 300, 'Competitor URL must be under 300 characters.'),
+  })
+  .strict();
+
+const SetupSchema = z
+  .object({
+    profile: z
+      .object({
+        name: z
+          .string()
+          .refine((v) => !/[\x00-\x1F\x7F]/.test(v), 'Brand name contains invalid characters.')
+          .transform((v) => sanitizePlainText(v, 60))
+          .refine((v) => v.length >= 1, 'Please enter your fashion brand name.')
+          .refine((v) => v.length <= 60, 'Brand name must be 60 characters or fewer.'),
+      })
+      .strict(),
+    competitors: z
+      .array(SetupCompetitorSchema)
+      .max(5, 'You can track up to 5 competitor URLs.'),
+  })
+  .strict();
+
+const ScrapeSchema = z
+  .object({
+    competitorId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict();
+
+const DigestSchema = z.object({}).strict();
 
 const asyncRoute =
   (handler: (req: Request, res: Response) => Promise<void>) =>
@@ -24,293 +237,419 @@ const asyncRoute =
     handler(req, res).catch(next);
   };
 
-app.get('/api/workspace', asyncRoute(async (_req, res) => {
-  res.json(await getActiveWorkspace());
-}));
+function rejectNonMethod(allowedMethod: 'GET' | 'POST') {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== allowedMethod) {
+      res.setHeader('Allow', allowedMethod);
+      res.status(405).json({ error: `Method not allowed. Use ${allowedMethod}.` });
+      return;
+    }
+    next();
+  };
+}
 
-app.post('/api/demo-mode', asyncRoute(async (req, res) => {
-  const enabled = Boolean(req.body?.enabled);
-  const reset = Boolean(req.body?.reset);
+app.all('/api/workspace', rejectNonMethod('GET'));
+app.get(
+  '/api/workspace',
+  asyncRoute(async (_req, res) => {
+    res.json(withWorkspaceMeta(await getActiveWorkspace()));
+  })
+);
 
-  if (reset) {
-    res.json(await resetDemoWorkspace());
-    return;
-  }
+app.all('/api/demo-mode', rejectNonMethod('POST'));
+app.post(
+  '/api/demo-mode',
+  asyncRoute(async (req, res) => {
+    const parsed = DemoModeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid demo mode request.' });
+      return;
+    }
 
-  res.json(await setDemoMode(enabled));
-}));
+    const enabled = Boolean(parsed.data.enabled);
+    const reset = Boolean(parsed.data.reset);
 
-app.post('/api/setup', asyncRoute(async (req, res) => {
-  const profileRaw = req.body?.profile;
-  const competitorsRaw = req.body?.competitors;
+    if (reset) {
+      res.json(withWorkspaceMeta(await resetDemoWorkspace()));
+      return;
+    }
 
-  const name = typeof profileRaw?.name === 'string' ? profileRaw.name.trim() : '';
+    res.json(withWorkspaceMeta(await setDemoMode(enabled)));
+  })
+);
 
-  if (!name) {
-    res.status(400).json({ error: 'Please enter your fashion brand name.' });
-    return;
-  }
+app.all('/api/setup', rejectNonMethod('POST'));
+app.post(
+  '/api/setup',
+  asyncRoute(async (req, res) => {
+    const parsed = SetupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      res.status(400).json({ error: firstIssue?.message || 'Invalid setup payload.' });
+      return;
+    }
 
-  if (!Array.isArray(competitorsRaw)) {
-    res.status(400).json({ error: 'Competitors list must be an array.' });
-    return;
-  }
+    const validatedCompetitors: Array<{ id?: string; name: string; url: string }> = [];
+    for (const item of parsed.data.competitors) {
+      const urlCheck = validatePublicHttpsUrl(item.url);
+      if (!urlCheck.valid) {
+        res.status(400).json({ error: `${item.name}: ${urlCheck.error}` });
+        return;
+      }
 
-  if (competitorsRaw.length > 6) {
-    res.status(400).json({ error: 'You can track up to 6 competitor URLs.' });
-    return;
-  }
+      validatedCompetitors.push({
+        id: item.id,
+        name: item.name,
+        url: urlCheck.url,
+      });
+    }
 
-  const validatedCompetitors: Array<{ id?: string; name: string; url: string }> = [];
-  for (const item of competitorsRaw) {
-    const compName = typeof item?.name === 'string' ? item.name.trim() : '';
-    const compUrl = typeof item?.url === 'string' ? item.url.trim() : '';
+    const updated = await updateWorkspaceSetup(
+      { name: parsed.data.profile.name },
+      validatedCompetitors
+    );
+    res.json(withWorkspaceMeta(updated));
+  })
+);
 
-    if (!compName || !compUrl) {
+app.all('/api/scrape', rejectNonMethod('POST'));
+app.post(
+  '/api/scrape',
+  asyncRoute(async (req, res) => {
+    const parsed = ScrapeSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid scrape request.' });
+      return;
+    }
+
+    const workspace = await getActiveWorkspace();
+    const targetCompetitorId = parsed.data.competitorId ?? null;
+
+    if (workspace.competitors.length === 0) {
       res.status(400).json({
-        error: 'Each competitor needs both a brand name and a sale/new-arrivals URL.',
+        error: 'Add at least one competitor URL in Setup before running a check.',
       });
       return;
     }
 
-    const urlCheck = validatePublicHttpUrl(compUrl);
-    if (!urlCheck.valid) {
-      res.status(400).json({ error: `${compName}: ${urlCheck.error}` });
-      return;
-    }
+    const nowIso = new Date().toISOString();
+    const today = nowIso.slice(0, 10);
 
-    validatedCompetitors.push({
-      id: typeof item?.id === 'string' ? item.id : undefined,
-      name: compName,
-      url: urlCheck.url,
-    });
-  }
+    // Demo mode stays strictly isolated from live scrapes, passcodes, rate limits, and Gemini/Olostep
+    if (workspace.isDemo) {
+      res.locals.logCompetitor = 'demo-workspace';
+      const results: CheckNowResponse['results'] = [];
+      const updatedCompetitors: Competitor[] = [];
 
-  const updated = await updateWorkspaceSetup({ name }, validatedCompetitors);
-  res.json(updated);
-}));
+      for (const comp of workspace.competitors) {
+        const latestSnap = workspace.snapshots
+          .filter((s) => s.competitorId === comp.id)
+          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+        const latestChanges = workspace.changes.filter(
+          (c) => c.competitorId === comp.id && c.date.slice(0, 10) === today
+        );
 
-app.post('/api/scrape', asyncRoute(async (req, res) => {
-  const workspace = await getActiveWorkspace();
-  const targetCompetitorId =
-    typeof req.body?.competitorId === 'string' ? req.body.competitorId : null;
+        updatedCompetitors.push({
+          ...comp,
+          lastCheckedAt: nowIso,
+          lastError: null,
+        });
 
-  if (workspace.competitors.length === 0) {
-    res.status(400).json({
-      error: 'Add at least one competitor URL in Setup before running a check.',
-    });
-    return;
-  }
+        results.push({
+          competitorId: comp.id,
+          competitorName: comp.name,
+          ok: true,
+          productsExtracted: latestSnap?.products.length ?? 0,
+          changesDetected: latestChanges.length,
+        });
+      }
 
-  const nowIso = new Date().toISOString();
-  const today = nowIso.slice(0, 10);
-
-  // Demo mode stays strictly isolated from live scrapes
-  if (workspace.isDemo) {
-    const results: CheckNowResponse['results'] = [];
-    const updatedCompetitors: Competitor[] = [];
-
-    for (const comp of workspace.competitors) {
-      const latestSnap = workspace.snapshots
-        .filter((s) => s.competitorId === comp.id)
-        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
-      const latestChanges = workspace.changes.filter(
-        (c) => c.competitorId === comp.id && c.date.slice(0, 10) === today
-      );
-
-      updatedCompetitors.push({
-        ...comp,
-        lastCheckedAt: nowIso,
-        lastError: null,
-      });
-
-      results.push({
-        competitorId: comp.id,
-        competitorName: comp.name,
-        ok: true,
-        productsExtracted: latestSnap?.products.length ?? 0,
-        changesDetected: latestChanges.length,
-      });
-    }
-
-    let nextDigest = workspace.digest;
-    let digestError: string | undefined;
-
-    try {
       const latestDayChanges = workspace.changes.filter(
         (c) => c.date.slice(0, 10) === today
       );
       const changesForDigest =
         latestDayChanges.length > 0 ? latestDayChanges : workspace.changes;
-      const summary = await generateDigestFromChanges(workspace.profile, changesForDigest);
-      nextDigest = {
+      const summary = buildDemoDigestSummary(workspace.profile, changesForDigest);
+      const nextDigest = {
         summary,
         generatedAt: nowIso,
         changeCount: changesForDigest.length,
       };
-    } catch (err) {
-      digestError = err instanceof Error ? err.message : 'Could not refresh digest.';
+
+      const updated = await appendCheckResults(updatedCompetitors, [], [], nextDigest);
+      res.json({
+        workspace: withWorkspaceMeta(updated),
+        results,
+      } satisfies CheckNowResponse);
+      return;
     }
 
-    const updated = await appendCheckResults(updatedCompetitors, [], [], nextDigest);
-    res.json({ workspace: updated, results, digestError } satisfies CheckNowResponse);
-    return;
-  }
-
-  // Live scraping: scrape target competitors in parallel
-  const competitorsToScrape = targetCompetitorId
-    ? workspace.competitors.filter((c) => c.id === targetCompetitorId)
-    : workspace.competitors;
-
-  const scrapeTasks = await Promise.allSettled(
-    competitorsToScrape.map(async (comp) => {
-      const { products } = await scrapeProductsWithOlostep(comp.url);
-      return { comp, products };
-    })
-  );
-
-  const outcomeById = new Map<
-    string,
-    | { ok: true; snapshot: CheckSnapshot; changes: PriceChange[] }
-    | { ok: false; error: string }
-  >();
-
-  for (let idx = 0; idx < competitorsToScrape.length; idx++) {
-    const comp = competitorsToScrape[idx];
-    const settled = scrapeTasks[idx];
-
-    if (settled.status === 'fulfilled') {
-      const checkTimestamp = new Date().toISOString();
-      const nextSnapshot: CheckSnapshot = {
-        id: `${comp.id}-${Date.now()}-${idx}`,
-        competitorId: comp.id,
-        competitorName: comp.name,
-        date: checkTimestamp.slice(0, 10),
-        capturedAt: checkTimestamp,
-        products: settled.value.products,
-      };
-
-      const previousSnapshot = workspace.snapshots
-        .filter((s) => s.competitorId === comp.id)
-        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
-
-      const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
-      outcomeById.set(comp.id, {
-        ok: true,
-        snapshot: nextSnapshot,
-        changes: detectedChanges,
-      });
-    } else {
-      const reason = settled.reason;
-      const errorMessage =
-        reason instanceof Error ? reason.message : 'Failed to scrape competitor page.';
-      outcomeById.set(comp.id, { ok: false, error: errorMessage });
-    }
-  }
-
-  const updatedCompetitors: Competitor[] = [];
-  const newSnapshots: CheckSnapshot[] = [];
-  const newChanges: PriceChange[] = [];
-  const results: CheckNowResponse['results'] = [];
-
-  for (const comp of workspace.competitors) {
-    const outcome = outcomeById.get(comp.id);
-    if (!outcome) {
-      updatedCompetitors.push(comp);
-      continue;
+    // Live Mode protections
+    const configuredPasscode = getConfiguredPasscode();
+    if (configuredPasscode) {
+      const provided = extractPasscodeFromRequest(req);
+      if (!isValidAdminPasscode(provided, configuredPasscode)) {
+        res.status(401).json({
+          error: 'Passcode required for live checks.',
+          passcodeRequired: true,
+        });
+        return;
+      }
     }
 
-    if (outcome.ok) {
-      newSnapshots.push(outcome.snapshot);
-      newChanges.push(...outcome.changes);
-      updatedCompetitors.push({
-        ...comp,
-        lastCheckedAt: outcome.snapshot.capturedAt,
-        lastError: null,
+    const clientIp = getClientIp(req);
+    const rateResult = scrapeIpLimiter.consume(clientIp);
+    if (!rateResult.allowed) {
+      res.setHeader('Retry-After', String(rateResult.retryAfterSeconds));
+      res.status(429).json({
+        error:
+          'Too many live checks from your connection. Please wait a few minutes or switch to Demo Mode.',
       });
-      results.push({
-        competitorId: comp.id,
-        competitorName: comp.name,
-        ok: true,
-        productsExtracted: outcome.snapshot.products.length,
-        changesDetected: outcome.changes.length,
-      });
-    } else {
-      updatedCompetitors.push({
-        ...comp,
-        lastCheckedAt: nowIso,
-        lastError: outcome.error,
-      });
-      results.push({
-        competitorId: comp.id,
-        competitorName: comp.name,
-        ok: false,
-        productsExtracted: 0,
-        changesDetected: 0,
-        error: outcome.error,
-      });
+      return;
     }
-  }
 
-  let updatedWorkspace = await appendCheckResults(
-    updatedCompetitors,
-    newSnapshots,
-    newChanges,
-    null
-  );
+    const competitorsToScrape = targetCompetitorId
+      ? workspace.competitors.filter((c) => c.id === targetCompetitorId)
+      : workspace.competitors;
 
-  // Send ONLY the newly detected changes to the digest generator
-  let digestError: string | undefined;
-  const anySucceeded = results.some((r) => r.ok);
-
-  if (anySucceeded) {
-    try {
-      const summary = await generateDigestFromChanges(updatedWorkspace.profile, newChanges);
-      updatedWorkspace = await saveDigest({
-        summary,
-        generatedAt: new Date().toISOString(),
-        changeCount: newChanges.length,
-      });
-    } catch (err) {
-      digestError = err instanceof Error ? err.message : 'Failed to generate digest.';
+    if (competitorsToScrape.length === 0) {
+      res.status(404).json({ error: 'Competitor not found.' });
+      return;
     }
-  }
 
-  res.json({
-    workspace: updatedWorkspace,
-    results,
-    digestError,
-  } satisfies CheckNowResponse);
-}));
+    res.locals.logCompetitor = competitorsToScrape
+      .map((c) => sanitizePlainText(c.name, 60))
+      .join(', ');
 
-app.post('/api/digest', asyncRoute(async (_req, res) => {
-  const workspace = await getActiveWorkspace();
-  try {
+    const maxDailyScrapes = getMaxDailyScrapes();
+    const dailyCap = await tryConsumeDailyLiveScrapes(
+      competitorsToScrape.length,
+      maxDailyScrapes
+    );
+    if (!dailyCap.allowed) {
+      res.status(429).json({
+        error: `Daily live scrape limit reached (${dailyCap.limit} per day). Try again tomorrow or switch to Demo Mode.`,
+      });
+      return;
+    }
+
+    const scrapeTasks = await Promise.allSettled(
+      competitorsToScrape.map(async (comp) => {
+        const { products } = await scrapeProductsWithOlostep(comp.url);
+        return { comp, products };
+      })
+    );
+
+    const outcomeById = new Map<
+      string,
+      | { ok: true; snapshot: CheckSnapshot; changes: PriceChange[] }
+      | { ok: false; error: string }
+    >();
+
+    for (let idx = 0; idx < competitorsToScrape.length; idx++) {
+      const comp = competitorsToScrape[idx];
+      const settled = scrapeTasks[idx];
+
+      if (settled.status === 'fulfilled') {
+        const checkTimestamp = new Date().toISOString();
+        const nextSnapshot: CheckSnapshot = {
+          id: `${comp.id}-${Date.now()}-${idx}`,
+          competitorId: comp.id,
+          competitorName: comp.name,
+          date: checkTimestamp.slice(0, 10),
+          capturedAt: checkTimestamp,
+          products: settled.value.products,
+        };
+
+        const previousSnapshot = workspace.snapshots
+          .filter((s) => s.competitorId === comp.id)
+          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+
+        const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+        outcomeById.set(comp.id, {
+          ok: true,
+          snapshot: nextSnapshot,
+          changes: detectedChanges,
+        });
+      } else {
+        const reason = settled.reason;
+        const safeMessage =
+          reason instanceof Error &&
+          (reason.message === 'No usable product records were found for this competitor.' ||
+            reason.message === 'Scrape timed out for this competitor.' ||
+            reason.message === 'Scrape service is not configured on the server.')
+            ? reason.message
+            : 'Scrape failed for this competitor.';
+        outcomeById.set(comp.id, { ok: false, error: safeMessage });
+      }
+    }
+
+    const updatedCompetitors: Competitor[] = [];
+    const newSnapshots: CheckSnapshot[] = [];
+    const newChanges: PriceChange[] = [];
+    const results: CheckNowResponse['results'] = [];
+
+    for (const comp of workspace.competitors) {
+      const outcome = outcomeById.get(comp.id);
+      if (!outcome) {
+        updatedCompetitors.push(comp);
+        continue;
+      }
+
+      if (outcome.ok) {
+        newSnapshots.push(outcome.snapshot);
+        newChanges.push(...outcome.changes);
+        updatedCompetitors.push({
+          ...comp,
+          lastCheckedAt: outcome.snapshot.capturedAt,
+          lastError: null,
+        });
+        results.push({
+          competitorId: comp.id,
+          competitorName: comp.name,
+          ok: true,
+          productsExtracted: outcome.snapshot.products.length,
+          changesDetected: outcome.changes.length,
+        });
+      } else {
+        updatedCompetitors.push({
+          ...comp,
+          lastCheckedAt: nowIso,
+          lastError: outcome.error,
+        });
+        results.push({
+          competitorId: comp.id,
+          competitorName: comp.name,
+          ok: false,
+          productsExtracted: 0,
+          changesDetected: 0,
+          error: outcome.error,
+        });
+      }
+    }
+
+    let updatedWorkspace = await appendCheckResults(
+      updatedCompetitors,
+      newSnapshots,
+      newChanges,
+      null
+    );
+
+    let digestError: string | undefined;
+    const anySucceeded = results.some((r) => r.ok);
+
+    if (anySucceeded) {
+      try {
+        const summary = await generateDigestFromChanges(updatedWorkspace.profile, newChanges);
+        updatedWorkspace = await saveDigest({
+          summary,
+          generatedAt: new Date().toISOString(),
+          changeCount: newChanges.length,
+        });
+      } catch (err) {
+        digestError =
+          err instanceof Error && err.message === 'Digest service is not configured on the server.'
+            ? err.message
+            : 'Failed to generate digest.';
+      }
+    }
+
+    res.json({
+      workspace: withWorkspaceMeta(updatedWorkspace),
+      results,
+      digestError,
+    } satisfies CheckNowResponse);
+  })
+);
+
+app.all('/api/digest', rejectNonMethod('POST'));
+app.post(
+  '/api/digest',
+  asyncRoute(async (req, res) => {
+    const parsed = DigestSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid digest request.' });
+      return;
+    }
+
+    const workspace = await getActiveWorkspace();
     const latestDate = workspace.changes[0]?.date.slice(0, 10);
     const relevantChanges = latestDate
       ? workspace.changes.filter((c) => c.date.slice(0, 10) === latestDate)
       : workspace.changes;
 
-    const summary = await generateDigestFromChanges(workspace.profile, relevantChanges);
-    const updated = await saveDigest({
-      summary,
-      generatedAt: new Date().toISOString(),
-      changeCount: relevantChanges.length,
-    });
-    res.json({ workspace: updated });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to generate digest.';
-    res.status(502).json({ error: message });
-  }
-}));
+    if (workspace.isDemo) {
+      res.locals.logCompetitor = 'demo-workspace';
+      const summary = buildDemoDigestSummary(workspace.profile, relevantChanges);
+      const updated = await saveDigest({
+        summary,
+        generatedAt: new Date().toISOString(),
+        changeCount: relevantChanges.length,
+      });
+      res.json({ workspace: withWorkspaceMeta(updated) });
+      return;
+    }
+
+    const configuredPasscode = getConfiguredPasscode();
+    if (configuredPasscode) {
+      const provided = extractPasscodeFromRequest(req);
+      if (!isValidAdminPasscode(provided, configuredPasscode)) {
+        res.status(401).json({
+          error: 'Passcode required for live digest generation.',
+          passcodeRequired: true,
+        });
+        return;
+      }
+    }
+
+    const clientIp = getClientIp(req);
+    const rateResult = digestIpLimiter.consume(clientIp);
+    if (!rateResult.allowed) {
+      res.setHeader('Retry-After', String(rateResult.retryAfterSeconds));
+      res.status(429).json({
+        error: 'Too many digest requests from your connection. Please wait a few minutes.',
+      });
+      return;
+    }
+
+    res.locals.logCompetitor = sanitizePlainText(workspace.profile.name || 'live-workspace', 60);
+
+    try {
+      const summary = await generateDigestFromChanges(workspace.profile, relevantChanges);
+      const updated = await saveDigest({
+        summary,
+        generatedAt: new Date().toISOString(),
+        changeCount: relevantChanges.length,
+      });
+      res.json({ workspace: withWorkspaceMeta(updated) });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message === 'Digest service is not configured on the server.'
+          ? err.message
+          : 'Failed to generate digest.';
+      res.status(502).json({ error: message });
+    }
+  })
+);
+
+app.all('/api/send-digest', (_req, res) => {
+  res.status(405).json({ error: 'Method not allowed.' });
+});
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (res.headersSent) {
     return;
   }
-  const message =
-    err instanceof Error ? err.message : 'Something went wrong. Please try again.';
-  res.status(500).json({ error: message });
+  if (err && typeof err === 'object' && 'type' in err && (err as { type?: unknown }).type === 'entity.too.large') {
+    res.status(413).json({ error: 'Request body exceeds 20 KB limit.' });
+    return;
+  }
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({ error: 'Invalid JSON request body.' });
+    return;
+  }
+  console.error('[server] Unexpected request error');
+  res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
 export default app;

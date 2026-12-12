@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ChangeType, Competitor, PriceChange } from '../types';
-import { formatCurrencyPrice, formatShortDate } from '../utils/format';
+import { formatCurrencyPrice, formatShortDate, safeHttpsUrl } from '../utils/format';
 import { heroImage } from '../utils/imagery';
 import { EASE } from './motion';
 
@@ -276,9 +276,9 @@ export function ChangeTimeline({
 
                       <td className="min-w-[230px] px-4 py-3.5">
                         <div className="font-medium text-stone-900">
-                          {change.url ? (
+                          {safeHttpsUrl(change.url) ? (
                             <a
-                              href={change.url}
+                              href={safeHttpsUrl(change.url)!}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 hover:text-[#881337]"

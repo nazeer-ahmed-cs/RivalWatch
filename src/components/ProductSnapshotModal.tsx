@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { CheckSnapshot, Competitor } from '../types';
-import { formatShortDate } from '../utils/format';
+import { formatShortDate, safeHttpsUrl } from '../utils/format';
 import { brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
 
@@ -75,16 +75,20 @@ export function ProductSnapshotModal({
                       <span>Captured {formatShortDate(snapshot.capturedAt)}</span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">{snapshot.products.length} products</span>
-                      <span aria-hidden="true">·</span>
-                      <a
-                        href={competitor.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-white"
-                      >
-                        <span>Sale page</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                      {safeHttpsUrl(competitor.url) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <a
+                            href={safeHttpsUrl(competitor.url)!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 hover:text-white"
+                          >
+                            <span>Sale page</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
