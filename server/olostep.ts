@@ -280,7 +280,7 @@ export function normalizeExtractedProducts(
     const currentExtracted = extractPriceFromKeys(
       record,
       CURRENT_PRICE_KEYS,
-      /^(current_?)?price(_[a-z]+)?$|^sale_?price/i
+      /^(current_?)?price(_[a-z]+)?$|^sale_?price(_[a-z]+)?$/i
     );
     const originalExtracted = extractPriceFromKeys(
       record,

@@ -1,24 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-  AlertCircle,
-  ArrowRight,
-  RotateCcw,
-  ShoppingBag,
-  Sparkles,
-  TrendingUp,
-} from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
-import { AuroraBackground } from './components/AuroraBackground';
+import { AlertCircle, ArrowRight, RotateCcw, ShoppingBag } from 'lucide-react';
 import { ChangeTimeline } from './components/ChangeTimeline';
 import { CompetitorCard } from './components/CompetitorCard';
-import { DashboardHero } from './components/DashboardHero';
 import { DigestPanel } from './components/DigestPanel';
 import { DiscountSummary } from './components/DiscountSummary';
 import { Header, type NavTab } from './components/Header';
 import { ProductSnapshotModal } from './components/ProductSnapshotModal';
 import { SetupView } from './components/SetupView';
-import { EASE } from './components/motion';
-import { heroImage } from './utils/imagery';
 import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from './types';
 
 export default function App() {
@@ -28,7 +16,6 @@ export default function App() {
   const [isChecking, setIsChecking] = useState(false);
   const [isRefreshingDigest, setIsRefreshingDigest] = useState(false);
   const [inspectingCompetitor, setInspectingCompetitor] = useState<Competitor | null>(null);
-  const [autoRefresh, setAutoRefresh] = useState(false);
   const [bannerMessage, setBannerMessage] = useState<{
     type: 'info' | 'error';
     text: string;
@@ -37,21 +24,6 @@ export default function App() {
   useEffect(() => {
     fetchWorkspace();
   }, []);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const intervalId = window.setInterval(async () => {
-      try {
-        const res = await fetch('/api/workspace');
-        if (!res.ok) return;
-        const data = (await res.json()) as WorkspaceState;
-        setWorkspace(data);
-      } catch {
-        /* silent background sync */
-      }
-    }, 45_000);
-    return () => window.clearInterval(intervalId);
-  }, [autoRefresh]);
 
   async function fetchWorkspace() {
     setLoadingInitial(true);
@@ -193,7 +165,7 @@ export default function App() {
       } else {
         setBannerMessage({
           type: 'info',
-          text: data.workspace.isDemo
+          text: workspace.isDemo
             ? 'DEMO DATA check complete — displaying 5-day price war, new arrivals, and digest.'
             : `Checked ${data.results.length} brand(s): ${totalProducts} product(s) extracted, ${totalChanges} change(s) detected.`,
         });
@@ -239,33 +211,22 @@ export default function App() {
     ? getLatestSnapshotFor(inspectingCompetitor.id)
     : undefined;
 
-  const hasCompetitors = Boolean(workspace && workspace.competitors.length > 0);
-
   return (
-    <div className="flex min-h-screen flex-col text-stone-900">
-      <AuroraBackground />
-
+    <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-stone-900">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onCheckNow={() => handleCheckNow()}
         isChecking={isChecking}
-        canCheckNow={hasCompetitors}
-        autoRefresh={autoRefresh}
-        onToggleAutoRefresh={() => setAutoRefresh((prev) => !prev)}
+        canCheckNow={Boolean(workspace && workspace.competitors.length > 0)}
       />
 
       {/* Brand Context & Demo Mode Bar */}
-      <div className="border-b border-stone-200/70 glass">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <div className="border-b border-stone-200 bg-white/75">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
             {workspace?.profile.name ? (
               <>
-                {workspace.isDemo && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-800">
-                    Demo
-                  </span>
-                )}
                 <span className="font-display font-bold text-stone-900">
                   {workspace.profile.name}
                 </span>
@@ -275,27 +236,28 @@ export default function App() {
                 </span>
               </>
             ) : (
-              <span className="flex items-center gap-2 text-sm text-stone-600">
-                <TrendingUp className="h-4 w-4 text-[#a8843f]" />
+              <span className="text-stone-600 text-sm">
                 No fashion brand configured yet — add your watchlist or explore Demo Mode.
               </span>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             {workspace?.isDemo && (
               <button
                 type="button"
                 onClick={handleResetDemo}
-                className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 transition-colors hover:text-stone-900 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
+                <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset demo</span>
               </button>
             )}
 
-            <label className="inline-flex cursor-pointer select-none items-center gap-2.5">
-              <span className="text-xs font-semibold text-stone-700">Demo Mode</span>
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              <span className="text-xs font-semibold text-stone-700">
+                Demo Mode
+              </span>
               <button
                 type="button"
                 role="switch"
@@ -306,7 +268,7 @@ export default function App() {
                 }`}
               >
                 <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
                     workspace?.isDemo ? 'translate-x-4.5' : 'translate-x-1'
                   }`}
                 />
@@ -317,230 +279,167 @@ export default function App() {
       </div>
 
       {/* Clear DEMO DATA Banner */}
-      <AnimatePresence>
-        {workspace?.isDemo && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden border-b border-amber-200 bg-amber-50"
-          >
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-amber-900 sm:px-6">
-              <p className="font-medium">
-                <strong className="font-bold tracking-wide">DEMO DATA</strong> — 5 days of seeded
-                history for 3 fictional Lahore fashion brands (price war, new arrivals, and removed
-                items). Live mode stays completely separate.
-              </p>
-              <button
-                type="button"
-                onClick={() => handleToggleDemoMode(false)}
-                className="font-semibold underline hover:text-amber-950 cursor-pointer"
-              >
-                Exit Demo Mode
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-8 sm:px-6">
-        <AnimatePresence mode="wait">
-          {bannerMessage && (
-            <motion.div
-              key={bannerMessage.text}
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              role={bannerMessage.type === 'error' ? 'alert' : 'status'}
-              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-soft ${
-                bannerMessage.type === 'error'
-                  ? 'border-red-200 bg-red-50 text-red-900'
-                  : 'border-stone-200 bg-white/85 text-stone-800 backdrop-blur'
-              }`}
+      {workspace?.isDemo && (
+        <div className="bg-amber-50 border-b border-amber-200">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <p className="font-medium">
+              <strong className="font-bold tracking-wide">DEMO DATA</strong> — 5 days of seeded history for 3 fictional Lahore fashion brands (price war, new arrivals, and removed items). Live mode stays completely separate.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleToggleDemoMode(false)}
+              className="font-semibold underline hover:text-amber-950 cursor-pointer"
             >
-              <div className="flex items-center gap-2.5">
-                {bannerMessage.type === 'error' ? (
-                  <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                ) : (
-                  <Sparkles className="h-4 w-4 shrink-0 text-[#a8843f]" />
-                )}
-                <span>{bannerMessage.text}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBannerMessage(null)}
-                className="text-xs font-medium text-stone-500 hover:text-stone-900 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              Exit Demo Mode
+            </button>
+          </div>
+        </div>
+      )}
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8">
+        {bannerMessage && (
+          <div
+            role={bannerMessage.type === 'error' ? 'alert' : 'status'}
+            className={`px-4 py-3 rounded-xl border text-sm flex items-center justify-between gap-3 ${
+              bannerMessage.type === 'error'
+                ? 'bg-red-50 border-red-200 text-red-900'
+                : 'bg-white border-stone-200 text-stone-800'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {bannerMessage.type === 'error' && (
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              )}
+              <span>{bannerMessage.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBannerMessage(null)}
+              className="text-xs font-medium text-stone-500 hover:text-stone-900 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {loadingInitial || !workspace ? (
           <div className="space-y-6">
-            <div className="shimmer h-56 rounded-[1.75rem] border border-stone-200/80" />
-            <div className="shimmer h-40 rounded-2xl border border-stone-200/80" />
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-              <div className="shimmer h-64 rounded-2xl border border-stone-200/80" />
-              <div className="shimmer h-64 rounded-2xl border border-stone-200/80" />
-              <div className="shimmer h-64 rounded-2xl border border-stone-200/80" />
+            <div className="h-36 bg-white border border-stone-200 rounded-xl animate-pulse" />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="h-44 bg-white border border-stone-200 rounded-xl animate-pulse" />
+              <div className="h-44 bg-white border border-stone-200 rounded-xl animate-pulse" />
+              <div className="h-44 bg-white border border-stone-200 rounded-xl animate-pulse" />
             </div>
           </div>
+        ) : activeTab === 'setup' ? (
+          <SetupView
+            profile={workspace.profile}
+            competitors={workspace.competitors}
+            snapshots={workspace.snapshots}
+            isDemo={workspace.isDemo}
+            isChecking={isChecking}
+            onSaveSetup={async (p, c) => {
+              await handleSaveSetup(p, c);
+            }}
+            onCheckSingleAfterSave={handleCheckSingleAfterSave}
+            onAfterSaveNavigate={() => setActiveTab('dashboard')}
+          />
+        ) : activeTab === 'timeline' ? (
+          <ChangeTimeline
+            changes={workspace.changes}
+            competitors={workspace.competitors}
+          />
+        ) : workspace.competitors.length === 0 ? (
+          <section className="bg-white border border-stone-200 rounded-xl p-8 sm:p-12 text-center max-w-2xl mx-auto">
+            <div className="w-12 h-12 rounded-xl bg-[#881337]/10 flex items-center justify-center mx-auto text-[#881337]">
+              <ShoppingBag className="w-6 h-6" />
+            </div>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-stone-900 mt-5 text-balance">
+              Track competitor sales, markdowns, and new arrivals automatically
+            </h1>
+            <p className="text-sm text-stone-600 mt-3 max-w-lg mx-auto leading-relaxed">
+              Add your fashion brand and 2–4 competitor sale or new-arrival pages (like Khaadi, Bareeze, or Sapphire) to detect price drops, % OFF changes, and get an actionable digest.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab('setup')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#881337] hover:bg-[#6D0E2B] rounded-lg transition-colors cursor-pointer"
+              >
+                <span>Set up your watchlist</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleDemoMode(true)}
+                className="px-5 py-2.5 text-sm font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors cursor-pointer"
+              >
+                Load 5-day Demo Mode
+              </button>
+            </div>
+          </section>
         ) : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.32, ease: EASE }}
-            >
-              {activeTab === 'setup' ? (
-                <SetupView
-                  profile={workspace.profile}
-                  competitors={workspace.competitors}
-                  snapshots={workspace.snapshots}
-                  isDemo={workspace.isDemo}
-                  isChecking={isChecking}
-                  onSaveSetup={async (p, c) => {
-                    await handleSaveSetup(p, c);
-                  }}
-                  onCheckSingleAfterSave={handleCheckSingleAfterSave}
-                  onAfterSaveNavigate={() => setActiveTab('dashboard')}
-                />
-              ) : activeTab === 'timeline' ? (
-                <ChangeTimeline changes={workspace.changes} competitors={workspace.competitors} />
-              ) : workspace.competitors.length === 0 ? (
-                <section className="mx-auto max-w-3xl overflow-hidden rounded-[1.75rem] border border-stone-200/90 bg-white shadow-soft">
-                  <div className="relative h-44 overflow-hidden">
-                    <img
-                      src={heroImage(1, 900, 360)}
-                      alt="Fashion collection editorial"
-                      className="h-full w-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/30 to-transparent" />
-                    <div className="absolute bottom-4 left-6 flex items-center gap-2 text-white">
-                      <ShoppingBag className="h-5 w-5" />
-                      <span className="text-xs font-semibold uppercase tracking-[0.2em]">
-                        Start watching
-                      </span>
-                    </div>
-                  </div>
-                  <div className="p-8 text-center sm:p-12">
-                    <h1 className="font-display text-2xl font-bold text-stone-900 text-balance sm:text-3xl">
-                      Track competitor sales, markdowns, and new arrivals automatically
-                    </h1>
-                    <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-stone-600">
-                      Add your fashion brand and 2–4 competitor sale or new-arrival pages (like
-                      Khaadi, Bareeze, or Sapphire) to detect price drops, % OFF changes, and get an
-                      actionable digest.
-                    </p>
-                    <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-                      <motion.button
-                        type="button"
-                        onClick={() => setActiveTab('setup')}
-                        whileHover={{ scale: 1.03 }}
-                        whileTap={{ scale: 0.97 }}
-                        className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-br from-[#881337] to-[#6d0e2b] px-5 py-2.5 text-sm font-semibold text-white shadow-glow cursor-pointer"
-                      >
-                        <span>Set up your watchlist</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </motion.button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleDemoMode(true)}
-                        className="rounded-xl bg-stone-100 px-5 py-2.5 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200 cursor-pointer"
-                      >
-                        Load 5-day Demo Mode
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              ) : (
-                <div className="space-y-6">
-                  <DashboardHero
-                    workspace={workspace}
-                    onCheckNow={() => handleCheckNow()}
-                    onEditWatchlist={() => setActiveTab('setup')}
+          <>
+            {/* Latest Digest at Top */}
+            <DigestPanel
+              digest={workspace.digest}
+              brandName={workspace.profile.name}
+              onRefreshDigest={handleRefreshDigest}
+              isRefreshing={isRefreshingDigest}
+              hasSnapshots={workspace.snapshots.length > 0}
+            />
+
+            {/* Who Is Discounting Most */}
+            <DiscountSummary
+              competitors={workspace.competitors}
+              snapshots={workspace.snapshots}
+            />
+
+            {/* Competitor Cards Grid */}
+            <section aria-labelledby="competitors-heading" className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <h2
+                  id="competitors-heading"
+                  className="font-display text-xl font-bold text-stone-900"
+                >
+                  Tracked Fashion Brands
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('setup')}
+                  className="text-xs font-semibold text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
+                >
+                  Edit watchlist →
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {workspace.competitors.map((comp) => (
+                  <CompetitorCard
+                    key={comp.id}
+                    competitor={comp}
+                    latestSnapshot={getLatestSnapshotFor(comp.id)}
+                    onInspectProducts={setInspectingCompetitor}
+                    onCheckSingle={(id) => handleCheckNow(id)}
                     isChecking={isChecking}
                   />
+                ))}
+              </div>
+              <p className="text-xs text-stone-500">
+                Sample note: Each scrape captures the top rendered products on the page (typically ~16 items) in the storefront&apos;s displayed currency.
+              </p>
+            </section>
 
-                  <DigestPanel
-                    digest={workspace.digest}
-                    brandName={workspace.profile.name}
-                    onRefreshDigest={handleRefreshDigest}
-                    isRefreshing={isRefreshingDigest}
-                    hasSnapshots={workspace.snapshots.length > 0}
-                  />
-
-                  <DiscountSummary
-                    competitors={workspace.competitors}
-                    snapshots={workspace.snapshots}
-                  />
-
-                  <section aria-labelledby="competitors-heading" className="space-y-4">
-                    <div className="flex items-center justify-between gap-4">
-                      <h2
-                        id="competitors-heading"
-                        className="font-display text-xl font-bold text-stone-900"
-                      >
-                        Tracked Fashion Brands
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('setup')}
-                        className="text-xs font-semibold text-stone-600 transition-colors hover:text-[#881337] cursor-pointer"
-                      >
-                        Edit watchlist →
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-                      {workspace.competitors.map((comp, idx) => (
-                        <motion.div
-                          key={comp.id}
-                          initial={{ opacity: 0, y: 20 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ duration: 0.5, ease: EASE, delay: idx * 0.07 }}
-                        >
-                          <CompetitorCard
-                            competitor={comp}
-                            latestSnapshot={getLatestSnapshotFor(comp.id)}
-                            onInspectProducts={setInspectingCompetitor}
-                            onCheckSingle={(id) => handleCheckNow(id)}
-                            isChecking={isChecking}
-                          />
-                        </motion.div>
-                      ))}
-                    </div>
-                  </section>
-
-                  <ChangeTimeline
-                    changes={workspace.changes}
-                    competitors={workspace.competitors}
-                    compact
-                    onViewAll={() => setActiveTab('timeline')}
-                  />
-                </div>
-              )}
-            </motion.div>
-          </AnimatePresence>
+            {/* Change Feed Preview */}
+            <ChangeTimeline
+              changes={workspace.changes}
+              competitors={workspace.competitors}
+              compact
+              onViewAll={() => setActiveTab('timeline')}
+            />
+          </>
         )}
       </main>
-
-      <footer className="mt-auto border-t border-stone-200/70 bg-white/50 py-5 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-1 px-4 text-xs text-stone-500 sm:flex-row sm:px-6">
-          <span className="font-display text-sm font-semibold text-stone-700">
-            Rival<span className="text-[#881337]">Watch</span>
-          </span>
-          <span>Competitive fashion intelligence, distilled into plain English.</span>
-        </div>
-        <p className="mx-auto mt-2 max-w-6xl px-4 text-center text-[11px] leading-relaxed text-stone-400 sm:px-6">
-          RivalWatch tracks publicly available pages. Not affiliated with any brand shown. Brand
-          names belong to their owners.
-        </p>
-      </footer>
 
       <ProductSnapshotModal
         competitor={inspectingCompetitor}
