@@ -1,21 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
 import type { BrandProfile, PriceChange } from '../src/types.ts';
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 function formatChangePrice(price: number | null, currency: string | null): string {
   if (price === null || price === undefined) return 'Price not shown';
@@ -23,6 +6,59 @@ function formatChangePrice(price: number | null, currency: string | null): strin
   const formatted =
     currency === 'PKR' ? price.toLocaleString('en-PK') : price.toFixed(2);
   return `${cur}${formatted}`;
+}
+
+function pctDrop(change: PriceChange): number {
+  if (
+    change.oldPrice !== null &&
+    change.newPrice !== null &&
+    change.oldPrice > 0 &&
+    change.newPrice < change.oldPrice
+  ) {
+    return ((change.oldPrice - change.newPrice) / change.oldPrice) * 100;
+  }
+  return change.discountPercent ?? 0;
+}
+
+function describeChange(change: PriceChange): string {
+  const priceNow = formatChangePrice(change.newPrice, change.currency);
+  const priceWas = formatChangePrice(change.oldPrice, change.currency);
+  switch (change.type) {
+    case 'price_drop':
+      return `${change.competitor} cut ${change.product} from ${priceWas} to ${priceNow}`;
+    case 'price_rise':
+      return `${change.competitor} raised ${change.product} from ${priceWas} to ${priceNow}`;
+    case 'new_discount':
+      return `${change.competitor} put ${change.product} on sale at ${priceNow}${change.discountPercent ? ` (${change.discountPercent}% off)` : ''}`;
+    case 'discount_change':
+      return `${change.competitor} shifted ${change.product} discount to ${change.discountPercent ?? 0}% (${priceNow})`;
+    case 'new_arrival':
+      return `${change.competitor} added new arrival ${change.product}${change.newPrice !== null ? ` at ${priceNow}` : ''}`;
+    case 'removed_product':
+      return `${change.competitor} removed ${change.product}${change.oldPrice !== null ? ` (was ${priceWas})` : ''}`;
+    default:
+      return `${change.competitor} updated ${change.product}`;
+  }
+}
+
+function actionFor(changes: PriceChange[]): string {
+  const drops = changes.filter((c) => c.type === 'price_drop' || c.type === 'new_discount' || c.type === 'discount_change');
+  const rises = changes.filter((c) => c.type === 'price_rise');
+  const arrivals = changes.filter((c) => c.type === 'new_arrival');
+
+  const biggestDrop = [...drops].sort((a, b) => pctDrop(b) - pctDrop(a))[0];
+  if (biggestDrop) {
+    const pct = Math.round(pctDrop(biggestDrop));
+    const target = pct > 0 ? `${pct}%` : 'a similar';
+    return `Action: review ${biggestDrop.competitor}'s ${biggestDrop.category || 'comparable'} pricing and consider a ${target} promo or bundle on matching lines to protect share.`;
+  }
+  if (rises.length > 0) {
+    return `Action: hold or spotlight your value pricing on comparable items while ${rises[0].competitor} tests higher prices.`;
+  }
+  if (arrivals.length > 0) {
+    return `Action: refresh your merchandising and highlight similar new arrivals to match ${arrivals[0].competitor}'s momentum.`;
+  }
+  return 'Action: monitor the next check for follow-up moves before changing prices.';
 }
 
 export async function generateDigestFromChanges(
@@ -33,38 +69,48 @@ export async function generateDigestFromChanges(
     return 'No new arrivals, price shifts, or discount changes were detected across your tracked fashion brands in the latest check.';
   }
 
-  const ai = getGeminiClient();
-  if (!ai) {
-    return 'Digest unavailable: GEMINI_API_KEY is not configured. Add it in Vercel Project Settings > Environment Variables to enable AI digests.';
+  const counts = {
+    new_arrival: 0,
+    removed_product: 0,
+    price_drop: 0,
+    price_rise: 0,
+    new_discount: 0,
+    discount_change: 0,
+  };
+  for (const c of changes) counts[c.type]++;
+
+  const parts: string[] = [];
+  if (counts.price_drop) parts.push(`${counts.price_drop} price drop${counts.price_drop === 1 ? '' : 's'}`);
+  if (counts.new_discount) parts.push(`${counts.new_discount} new discount${counts.new_discount === 1 ? '' : 's'}`);
+  if (counts.discount_change) parts.push(`${counts.discount_change} discount shift${counts.discount_change === 1 ? '' : 's'}`);
+  if (counts.price_rise) parts.push(`${counts.price_rise} price rise${counts.price_rise === 1 ? '' : 's'}`);
+  if (counts.new_arrival) parts.push(`${counts.new_arrival} new arrival${counts.new_arrival === 1 ? '' : 's'}`);
+  if (counts.removed_product) parts.push(`${counts.removed_product} removal${counts.removed_product === 1 ? '' : 's'}`);
+
+  const brand = profile.name?.trim() || 'Your brand';
+  const competitors = Array.from(new Set(changes.map((c) => c.competitor)));
+  const compLabel = competitors.length === 1 ? competitors[0] : `${competitors.length} competitors`;
+
+  const notable = [...changes]
+    .sort((a, b) => {
+      const score = (c: PriceChange) => {
+        if (c.type === 'price_drop' || c.type === 'new_discount' || c.type === 'discount_change') return 100 + pctDrop(c);
+        if (c.type === 'price_rise') return 50 + pctDrop({ ...c, oldPrice: c.newPrice, newPrice: c.oldPrice });
+        if (c.type === 'new_arrival') return 20;
+        return 10;
+      };
+      return score(b) - score(a);
+    })
+    .slice(0, 2);
+
+  const lead = `${brand} watch: ${parts.join(', ')} across ${compLabel}.`;
+  const detail = notable.map(describeChange).join('. ') + '.';
+  const action = actionFor(changes);
+
+  let summary = `${lead} ${detail} ${action}`;
+  const words = summary.split(/\s+/).filter(Boolean);
+  if (words.length > 150) {
+    summary = words.slice(0, 147).join(' ') + '...';
   }
-
-  const suppliedChanges = changes.slice(0, 30).map((c) => ({
-    competitor: c.competitor,
-    product: c.product,
-    category: c.category,
-    type: c.type,
-    oldPrice: c.oldPrice !== null ? formatChangePrice(c.oldPrice, c.currency) : null,
-    newPrice: c.newPrice !== null ? formatChangePrice(c.newPrice, c.currency) : null,
-    currency: c.currency,
-    discountPercent: c.discountPercent,
-    previousDiscountPercent: c.previousDiscountPercent ?? null,
-    date: c.date.slice(0, 10),
-  }));
-
-  const brandLabel = profile.name ? profile.name : 'your fashion brand';
-
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `My Brand: ${brandLabel}\n\nSupplied Changes (JSON):\n${JSON.stringify(suppliedChanges, null, 2)}`,
-    config: {
-      systemInstruction:
-        'You are a concise fashion retail pricing advisor. Use ONLY the supplied changes JSON—never invent products, brands, percentages, or prices, and never convert currencies. Write a plain-English digest strictly UNDER 150 WORDS total. Format prices using their own currency (e.g. "USD 47.20", "GBP 35.00", "PKR 4,990") or "Price not shown" if null. For each important change (discounts, price drops/rises, new arrivals, or removed items), summarize what moved and add one practical suggested response (example: "Bareeze marked Casuals 25% off. Consider a limited-time offer on your matching lawn."). If no changes exist, say so plainly. No markdown headers or filler.',
-    },
-  });
-
-  const text = (response.text ?? '').trim();
-  if (!text) {
-    throw new Error('Gemini returned an empty digest.');
-  }
-  return text;
+  return summary;
 }

@@ -129,22 +129,20 @@ app.post('/api/scrape', async (req, res) => {
     let nextDigest = workspace.digest;
     let digestError: string | undefined;
 
-    if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') {
-      try {
-        const latestDayChanges = workspace.changes.filter(
-          (c) => c.date.slice(0, 10) === today
-        );
-        const changesForDigest =
-          latestDayChanges.length > 0 ? latestDayChanges : workspace.changes;
-        const summary = await generateDigestFromChanges(workspace.profile, changesForDigest);
-        nextDigest = {
-          summary,
-          generatedAt: nowIso,
-          changeCount: changesForDigest.length,
-        };
-      } catch (err) {
-        digestError = err instanceof Error ? err.message : 'Could not refresh digest.';
-      }
+    try {
+      const latestDayChanges = workspace.changes.filter(
+        (c) => c.date.slice(0, 10) === today
+      );
+      const changesForDigest =
+        latestDayChanges.length > 0 ? latestDayChanges : workspace.changes;
+      const summary = await generateDigestFromChanges(workspace.profile, changesForDigest);
+      nextDigest = {
+        summary,
+        generatedAt: nowIso,
+        changeCount: changesForDigest.length,
+      };
+    } catch (err) {
+      digestError = err instanceof Error ? err.message : 'Could not refresh digest.';
     }
 
     const updated = appendCheckResults(updatedCompetitors, [], [], nextDigest);
