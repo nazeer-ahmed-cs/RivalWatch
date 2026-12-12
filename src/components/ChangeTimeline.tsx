@@ -1,7 +1,19 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Search } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BadgePercent,
+  ExternalLink,
+  PackageX,
+  Search,
+  Sparkles,
+  Tag,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { ChangeType, Competitor, PriceChange } from '../types';
 import { formatCurrencyPrice, formatShortDate } from '../utils/format';
+import { heroImage } from '../utils/imagery';
+import { EASE } from './motion';
 
 interface ChangeTimelineProps {
   changes: PriceChange[];
@@ -10,51 +22,59 @@ interface ChangeTimelineProps {
   onViewAll?: () => void;
 }
 
-function renderChangeIndicator(change: PriceChange) {
+function changeMeta(change: PriceChange) {
   switch (change.type) {
     case 'price_drop':
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-          <ArrowDown className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-          <span>Price drop</span>
-        </span>
-      );
+      return {
+        label: 'Price drop',
+        icon: <ArrowDown className="h-3.5 w-3.5" />,
+        wrap: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
     case 'price_rise':
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
-          <ArrowUp className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
-          <span>Price rise</span>
-        </span>
-      );
+      return {
+        label: 'Price rise',
+        icon: <ArrowUp className="h-3.5 w-3.5" />,
+        wrap: 'bg-red-50 text-red-700 border-red-200',
+      };
     case 'new_arrival':
-      return (
-        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-emerald-50 text-emerald-800 border border-emerald-200 rounded">
-          NEW
-        </span>
-      );
+      return {
+        label: 'New arrival',
+        icon: <Sparkles className="h-3.5 w-3.5" />,
+        wrap: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      };
     case 'removed_product':
-      return (
-        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-stone-100 text-stone-700 border border-stone-200 rounded">
-          REMOVED
-        </span>
-      );
+      return {
+        label: 'Removed',
+        icon: <PackageX className="h-3.5 w-3.5" />,
+        wrap: 'bg-stone-100 text-stone-600 border-stone-200',
+      };
     case 'new_discount':
-      return (
-        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-[#881337]/10 text-[#881337] border border-[#881337]/20 rounded tabular-nums">
-          {change.discountPercent ? `${change.discountPercent}% OFF` : 'SALE'}
-        </span>
-      );
+      return {
+        label: 'New discount',
+        icon: <Tag className="h-3.5 w-3.5" />,
+        wrap: 'bg-[#881337]/[0.07] text-[#881337] border-[#881337]/20',
+      };
     case 'discount_change':
-      return (
-        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-[#881337]/10 text-[#881337] border border-[#881337]/20 rounded tabular-nums">
-          {change.previousDiscountPercent && change.discountPercent
-            ? `${change.previousDiscountPercent}% → ${change.discountPercent}% OFF`
-            : change.discountPercent
-              ? `${change.discountPercent}% OFF`
-              : 'SALE UPDATE'}
-        </span>
-      );
+      return {
+        label: 'Discount shift',
+        icon: <BadgePercent className="h-3.5 w-3.5" />,
+        wrap: 'bg-[#c6a15b]/12 text-[#a8843f] border-[#c6a15b]/30',
+      };
   }
+}
+
+function badgeText(change: PriceChange): string | null {
+  if (change.type === 'new_discount') {
+    return change.discountPercent ? `${change.discountPercent}% OFF` : 'SALE';
+  }
+  if (change.type === 'discount_change') {
+    return change.previousDiscountPercent && change.discountPercent
+      ? `${change.previousDiscountPercent}% → ${change.discountPercent}%`
+      : change.discountPercent
+        ? `${change.discountPercent}% OFF`
+        : 'SALE';
+  }
+  return null;
 }
 
 export function ChangeTimeline({
@@ -99,17 +119,14 @@ export function ChangeTimeline({
   return (
     <section
       aria-labelledby="timeline-heading"
-      className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+      className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-soft"
     >
-      <div className="px-6 py-4 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col gap-3 border-b border-stone-200/80 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2
-            id="timeline-heading"
-            className="font-display text-xl font-bold text-stone-900"
-          >
+          <h2 id="timeline-heading" className="font-display text-xl font-bold text-stone-900">
             {compact ? 'Recent Changes Feed' : 'All Price & Arrival Changes'}
           </h2>
-          <p className="text-xs text-stone-500 mt-0.5 tabular-nums">
+          <p className="mt-0.5 text-xs text-stone-500 tabular-nums">
             {filteredChanges.length}{' '}
             {filteredChanges.length === 1 ? 'change recorded' : 'changes recorded'}
           </p>
@@ -119,7 +136,7 @@ export function ChangeTimeline({
           <button
             type="button"
             onClick={onViewAll}
-            className="text-xs font-semibold text-[#881337] hover:text-[#6D0E2B] transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+            className="shrink-0 self-start whitespace-nowrap text-xs font-semibold text-[#881337] transition-colors hover:text-[#6d0e2b] sm:self-auto cursor-pointer"
           >
             View all {changes.length} changes →
           </button>
@@ -127,33 +144,41 @@ export function ChangeTimeline({
       </div>
 
       {!compact && (
-        <div className="px-6 py-3.5 bg-stone-50/70 border-b border-stone-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-200/70 rounded-lg">
-            {filterButtons.map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => setSelectedType(btn.id)}
-                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedType === btn.id
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                {btn.label}
-              </button>
-            ))}
+        <div className="flex flex-col justify-between gap-3 border-b border-stone-200/80 bg-stone-50/70 px-6 py-3.5 xl:flex-row xl:items-center">
+          <div className="hide-scrollbar flex flex-wrap items-center gap-1 rounded-lg bg-stone-200/60 p-1">
+            {filterButtons.map((btn) => {
+              const isActive = selectedType === btn.id;
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => setSelectedType(btn.id)}
+                  className={`relative shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    isActive ? 'text-stone-900' : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="filter-pill"
+                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                      className="absolute inset-0 rounded-md bg-white shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{btn.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter product or brand…"
-                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#881337]/25 focus:border-[#881337] w-full sm:w-48"
+                className="w-full rounded-lg border border-stone-200 bg-white py-1.5 pl-8 pr-3 text-xs text-stone-900 placeholder:text-stone-400 focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25 sm:w-48"
               />
             </div>
 
@@ -161,7 +186,7 @@ export function ChangeTimeline({
               aria-label="Filter by competitor"
               value={selectedCompetitor}
               onChange={(e) => setSelectedCompetitor(e.target.value)}
-              className="px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg text-stone-800 focus:outline-none focus:ring-2 focus:ring-[#881337]/25 focus:border-[#881337]"
+              className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs text-stone-800 focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
             >
               <option value="all">All brands</option>
               {competitors.map((comp) => (
@@ -175,105 +200,132 @@ export function ChangeTimeline({
       )}
 
       {displayedChanges.length === 0 ? (
-        <div className="px-6 py-12 text-center">
-          <p className="text-sm font-medium text-stone-800">
-            {changes.length === 0
-              ? 'No product or price differences detected yet'
-              : 'No changes match your current filters'}
-          </p>
-          <p className="text-xs text-stone-500 mt-1 max-w-md mx-auto">
-            {changes.length === 0
-              ? 'The first check saves a baseline snapshot for each brand. Run Check now again later to detect new arrivals, price shifts, and discounts.'
-              : 'Try clearing the search filter or selecting All brands.'}
-          </p>
+        <div className="px-6 py-12">
+          <div className="mx-auto flex max-w-md flex-col items-center text-center">
+            <div className="fashion-frame relative h-28 w-full overflow-hidden rounded-xl">
+              <img
+                src={heroImage(4, 640, 280)}
+                alt="Fashion collection"
+                loading="lazy"
+                className="h-full w-full object-cover opacity-80"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-stone-950/70 to-transparent" />
+            </div>
+            <p className="mt-4 text-sm font-medium text-stone-800">
+              {changes.length === 0
+                ? 'No product or price differences detected yet'
+                : 'No changes match your current filters'}
+            </p>
+            <p className="mt-1 text-xs text-stone-500">
+              {changes.length === 0
+                ? 'The first check saves a baseline snapshot for each brand. Run Check now again later to detect new arrivals, price shifts, and discounts.'
+                : 'Try clearing the search filter or selecting All brands.'}
+            </p>
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-stone-200 bg-stone-50/50 text-[12px] font-semibold text-stone-500">
-                <th className="py-3 px-6">Change</th>
-                <th className="py-3 px-4">Product &amp; Brand</th>
-                <th className="py-3 px-4 text-right">Price</th>
-                <th className="py-3 px-6 text-right">Date</th>
+                <th className="px-6 py-3">Change</th>
+                <th className="px-4 py-3">Product &amp; Brand</th>
+                <th className="px-4 py-3 text-right">Price</th>
+                <th className="px-6 py-3 text-right">Date</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-sm">
-              {displayedChanges.map((change) => {
-                const currentText =
-                  change.type === 'removed_product'
-                    ? formatCurrencyPrice(change.oldPrice, change.currency)
-                    : formatCurrencyPrice(change.newPrice, change.currency);
+              <AnimatePresence initial={false}>
+                {displayedChanges.map((change, idx) => {
+                  const meta = changeMeta(change);
+                  const badge = badgeText(change);
+                  const currentText =
+                    change.type === 'removed_product'
+                      ? formatCurrencyPrice(change.oldPrice, change.currency)
+                      : formatCurrencyPrice(change.newPrice, change.currency);
 
-                const showWasPrice =
-                  change.type !== 'new_arrival' &&
-                  change.type !== 'removed_product' &&
-                  change.oldPrice !== null &&
-                  change.newPrice !== null &&
-                  change.oldPrice !== change.newPrice;
+                  const showWasPrice =
+                    change.type !== 'new_arrival' &&
+                    change.type !== 'removed_product' &&
+                    change.oldPrice !== null &&
+                    change.newPrice !== null &&
+                    change.oldPrice !== change.newPrice;
 
-                return (
-                  <tr
-                    key={change.id}
-                    className="hover:bg-stone-50/80 transition-colors"
-                  >
-                    <td className="py-3.5 px-6 whitespace-nowrap">
-                      {renderChangeIndicator(change)}
-                    </td>
-
-                    <td className="py-3.5 px-4 min-w-[230px]">
-                      <div className="font-medium text-stone-900">
-                        {change.url ? (
-                          <a
-                            href={change.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="hover:text-[#881337] inline-flex items-center gap-1"
-                          >
-                            <span>{change.product}</span>
-                            <ExternalLink className="w-3 h-3 text-stone-400 shrink-0" />
-                          </a>
-                        ) : (
-                          change.product
-                        )}
-                      </div>
-                      <div className="text-xs text-stone-500 mt-0.5 flex flex-wrap items-center gap-x-2">
-                        <span>{change.competitor}</span>
-                        {change.category ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{change.category}</span>
-                          </>
-                        ) : null}
-                      </div>
-                    </td>
-
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <span
-                        className={`font-mono tabular-nums text-sm ${
-                          currentText === 'Price not shown'
-                            ? 'text-xs font-medium text-stone-500'
-                            : 'font-semibold text-stone-900'
-                        }`}
-                      >
-                        {change.type === 'removed_product'
-                          ? `Was ${currentText}`
-                          : currentText}
-                      </span>
-                      {showWasPrice && (
-                        <span className="font-mono tabular-nums text-xs text-stone-500 block mt-0.5">
-                          (was {formatCurrencyPrice(change.oldPrice, change.currency)}
-                          {change.discountPercent ? `, ${change.discountPercent}% off` : ''})
+                  return (
+                    <motion.tr
+                      key={change.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.35, ease: EASE, delay: Math.min(idx * 0.03, 0.3) }}
+                      className="group transition-colors hover:bg-stone-50/80"
+                    >
+                      <td className="whitespace-nowrap px-6 py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-semibold ${meta.wrap}`}
+                        >
+                          {meta.icon}
+                          {meta.label}
                         </span>
-                      )}
-                    </td>
+                        {badge && (
+                          <span className="ml-1.5 inline-block rounded bg-[#881337]/10 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#881337]">
+                            {badge}
+                          </span>
+                        )}
+                      </td>
 
-                    <td className="py-3.5 px-6 text-right font-mono tabular-nums text-xs text-stone-500 whitespace-nowrap">
-                      {formatShortDate(change.date)}
-                    </td>
-                  </tr>
-                );
-              })}
+                      <td className="min-w-[230px] px-4 py-3.5">
+                        <div className="font-medium text-stone-900">
+                          {change.url ? (
+                            <a
+                              href={change.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 hover:text-[#881337]"
+                            >
+                              <span>{change.product}</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100" />
+                            </a>
+                          ) : (
+                            change.product
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-stone-500">
+                          <span>{change.competitor}</span>
+                          {change.category ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{change.category}</span>
+                            </>
+                          ) : null}
+                        </div>
+                      </td>
+
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                        <span
+                          className={`font-mono tabular-nums ${
+                            currentText === 'Price not shown'
+                              ? 'text-xs font-medium text-stone-500'
+                              : 'text-sm font-semibold text-stone-900'
+                          }`}
+                        >
+                          {change.type === 'removed_product' ? `Was ${currentText}` : currentText}
+                        </span>
+                        {showWasPrice && (
+                          <span className="mt-0.5 block font-mono text-xs text-stone-500 tabular-nums">
+                            (was {formatCurrencyPrice(change.oldPrice, change.currency)}
+                            {change.discountPercent ? `, ${change.discountPercent}% off` : ''})
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="whitespace-nowrap px-6 py-3.5 text-right font-mono text-xs text-stone-500 tabular-nums">
+                        {formatShortDate(change.date)}
+                      </td>
+                    </motion.tr>
+                  );
+                })}
+              </AnimatePresence>
             </tbody>
           </table>
         </div>

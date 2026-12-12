@@ -1,13 +1,32 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Store,
+  Trash2,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { BrandProfile, CheckSnapshot, Competitor } from '../types';
 import { formatRelativeTime } from '../utils/format';
+import { brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
+import { EASE } from './motion';
 
 interface EditableCompetitor {
   id?: string;
+  uid: string;
   name: string;
   url: string;
+}
+
+let rowUid = 0;
+function nextUid(): string {
+  rowUid += 1;
+  return `row-${rowUid}-${Date.now()}`;
 }
 
 interface SetupViewProps {
@@ -18,14 +37,29 @@ interface SetupViewProps {
   isChecking: boolean;
   onSaveSetup: (
     profile: BrandProfile,
-    competitors: EditableCompetitor[]
+    competitors: Array<{ id?: string; name: string; url: string }>
   ) => Promise<void>;
   onCheckSingleAfterSave: (
     profile: BrandProfile,
-    competitors: EditableCompetitor[],
+    competitors: Array<{ id?: string; name: string; url: string }>,
     competitorIndex: number
   ) => Promise<void>;
   onAfterSaveNavigate: () => void;
+}
+
+function rowsFromCompetitors(competitors: Competitor[]): EditableCompetitor[] {
+  if (competitors.length > 0) {
+    return competitors.map((c) => ({
+      id: c.id,
+      uid: c.id,
+      name: c.name,
+      url: c.url,
+    }));
+  }
+  return [
+    { uid: nextUid(), name: 'Bareeze', url: 'https://www.bareeze.com/sale' },
+    { uid: nextUid(), name: 'Khaadi', url: 'https://pk.khaadi.com/' },
+  ];
 }
 
 export function SetupView({
@@ -39,14 +73,7 @@ export function SetupView({
   onAfterSaveNavigate,
 }: SetupViewProps) {
   const [brandName, setBrandName] = useState(profile.name);
-  const [rows, setRows] = useState<EditableCompetitor[]>(() =>
-    competitors.length > 0
-      ? competitors.map((c) => ({ id: c.id, name: c.name, url: c.url }))
-      : [
-          { name: 'Bareeze', url: 'https://www.bareeze.com/sale' },
-          { name: 'Khaadi', url: 'https://pk.khaadi.com/' },
-        ]
-  );
+  const [rows, setRows] = useState<EditableCompetitor[]>(() => rowsFromCompetitors(competitors));
 
   const [saveLoading, setSaveLoading] = useState(false);
   const [checkingRowIndex, setCheckingRowIndex] = useState<number | null>(null);
@@ -54,20 +81,17 @@ export function SetupView({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
+  const competitorsSignature = competitors
+    .map((c) => `${c.id}:${c.name}:${c.url}`)
+    .join('|');
+
   useEffect(() => {
     setBrandName(profile.name);
-    setRows(
-      competitors.length > 0
-        ? competitors.map((c) => ({ id: c.id, name: c.name, url: c.url }))
-        : [
-            { name: 'Bareeze', url: 'https://www.bareeze.com/sale' },
-            { name: 'Khaadi', url: 'https://pk.khaadi.com/' },
-          ]
-    );
+    setRows(rowsFromCompetitors(competitors));
     setSaveError(null);
-  }, [profile.name, competitors]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.name, competitorsSignature]);
 
-  // Select the most recently checked competitor that has a snapshot
   const latestSnapshotsByComp = new Map<string, CheckSnapshot>();
   for (const snap of snapshots) {
     const existing = latestSnapshotsByComp.get(snap.competitorId);
@@ -76,9 +100,7 @@ export function SetupView({
     }
   }
 
-  const competitorsWithSnapshots = competitors.filter((c) =>
-    latestSnapshotsByComp.has(c.id)
-  );
+  const competitorsWithSnapshots = competitors.filter((c) => latestSnapshotsByComp.has(c.id));
 
   const activePreviewComp =
     competitorsWithSnapshots.find((c) => c.id === selectedPreviewCompId) ??
@@ -93,13 +115,13 @@ export function SetupView({
 
   const handleAddRow = () => {
     if (rows.length >= 6) return;
-    setRows((prev) => [...prev, { name: '', url: '' }]);
+    setRows((prev) => [...prev, { uid: nextUid(), name: '', url: '' }]);
   };
 
   const handleRemoveRow = (index: number) => {
     setRows((prev) => {
       const next = prev.filter((_, idx) => idx !== index);
-      return next.length > 0 ? next : [{ name: '', url: '' }];
+      return next.length > 0 ? next : [{ uid: nextUid(), name: '', url: '' }];
     });
   };
 
@@ -169,39 +191,90 @@ export function SetupView({
     }
   };
 
+  const steps = [
+    { label: 'Add your brand', done: Boolean(brandName.trim()) },
+    { label: 'Add competitors', done: filledRowsCount > 0 },
+    { label: 'Run a check', done: snapshots.length > 0 },
+  ];
+
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
-      <form
-        onSubmit={handleSubmit}
-        className="bg-white border border-stone-200 rounded-xl p-6 sm:p-8 space-y-6"
+    <div className="mx-auto max-w-4xl space-y-6">
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: EASE }}
+        className="flex flex-wrap items-center gap-2"
       >
-        <div className="border-b border-stone-100 pb-4">
-          <h2 className="font-display text-2xl font-bold text-stone-900">
-            Brand &amp; Competitor Setup
-          </h2>
-          <p className="text-sm text-stone-500 mt-1">
-            Configure your brand and competitor sale or new-arrivals URLs, then click Check now to inspect parsed products.
-          </p>
+        {steps.map((step, idx) => (
+          <div key={step.label} className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                step.done
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-stone-200 bg-white text-stone-600'
+              }`}
+            >
+              <span
+                className={`grid h-4 w-4 place-items-center rounded-full text-[10px] font-bold ${
+                  step.done ? 'bg-emerald-500 text-white' : 'bg-stone-200 text-stone-600'
+                }`}
+              >
+                {step.done ? <Check className="h-2.5 w-2.5" /> : idx + 1}
+              </span>
+              {step.label}
+            </span>
+            {idx < steps.length - 1 && (
+              <ArrowRight className="h-3.5 w-3.5 text-stone-300" aria-hidden="true" />
+            )}
+          </div>
+        ))}
+      </motion.div>
+
+      <motion.form
+        onSubmit={handleSubmit}
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: EASE, delay: 0.05 }}
+        className="relative overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-6 shadow-soft sm:p-8"
+      >
+        <div aria-hidden className="absolute inset-x-0 top-0 h-1 animate-gradient bg-[linear-gradient(90deg,#881337,#c6a15b,#881337)]" />
+
+        <div className="flex items-start gap-3 border-b border-stone-100 pb-4">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#881337]/[0.08] text-[#881337]">
+            <Store className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="font-display text-2xl font-bold text-stone-900">
+              Brand &amp; Competitor Setup
+            </h2>
+            <p className="mt-1 text-sm text-stone-500">
+              Configure your brand and competitor sale or new-arrivals URLs, then click Check now to
+              inspect parsed products.
+            </p>
+          </div>
         </div>
 
-        <div>
+        <div className="mt-5">
           <label
             htmlFor="owner-brand-name"
-            className="block text-xs font-semibold text-stone-700 mb-1.5"
+            className="mb-1.5 block text-xs font-semibold text-stone-700"
           >
             My brand name
           </label>
-          <input
-            id="owner-brand-name"
-            type="text"
-            value={brandName}
-            onChange={(e) => setBrandName(e.target.value)}
-            placeholder="e.g. Sadaf Atelier"
-            className="w-full px-3.5 py-2.5 text-sm bg-white border border-stone-200 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#881337]/25 focus:border-[#881337]"
-          />
+          <div className="relative">
+            <Store className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+            <input
+              id="owner-brand-name"
+              type="text"
+              value={brandName}
+              onChange={(e) => setBrandName(e.target.value)}
+              placeholder="e.g. Sadaf Atelier"
+              className="w-full rounded-lg border border-stone-200 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
+            />
+          </div>
         </div>
 
-        <div className="space-y-3">
+        <div className="mt-6 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-stone-900">
@@ -216,158 +289,203 @@ export function SetupView({
               type="button"
               onClick={handleAddRow}
               disabled={rows.length >= 6}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="h-3.5 w-3.5" />
               <span>Add competitor</span>
             </button>
           </div>
 
           <div className="space-y-2.5">
-            {rows.map((row, index) => {
-              const savedComp = row.id
-                ? competitors.find((c) => c.id === row.id)
-                : undefined;
-              const isRowChecking = checkingRowIndex === index || isChecking;
+            <AnimatePresence initial={false}>
+              {rows.map((row, index) => {
+                const savedComp = row.id ? competitors.find((c) => c.id === row.id) : undefined;
+                const isRowChecking = checkingRowIndex === index || isChecking;
 
-              return (
-                <div
-                  key={row.id || `row-${index}`}
-                  className="p-3 rounded-lg bg-stone-50 border border-stone-200/80 space-y-2"
-                >
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                    <input
-                      type="text"
-                      value={row.name}
-                      onChange={(e) => handleUpdateRow(index, 'name', e.target.value)}
-                      placeholder="Brand name (e.g. Bareeze)"
-                      aria-label={`Competitor ${index + 1} name`}
-                      className="sm:w-44 px-3 py-2 text-sm bg-white border border-stone-200 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#881337]/25 focus:border-[#881337]"
-                    />
-                    <input
-                      type="url"
-                      value={row.url}
-                      onChange={(e) => handleUpdateRow(index, 'url', e.target.value)}
-                      placeholder="https://www.bareeze.com/sale"
-                      aria-label={`Competitor ${index + 1} sale or new-arrivals URL`}
-                      className="flex-1 px-3 py-2 text-sm bg-white border border-stone-200 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#881337]/25 focus:border-[#881337]"
-                    />
-
-                    <div className="flex items-center justify-end gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCheckRow(index)}
-                        disabled={isRowChecking}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#881337] hover:bg-[#6D0E2B] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${
-                            checkingRowIndex === index ? 'animate-spin' : ''
-                          }`}
-                        />
-                        <span>
-                          {checkingRowIndex === index ? 'Checking…' : 'Check now'}
+                return (
+                  <motion.div
+                    key={row.uid}
+                    layout
+                    initial={{ opacity: 0, y: 10, height: 0 }}
+                    animate={{ opacity: 1, y: 0, height: 'auto' }}
+                    exit={{ opacity: 0, y: -8, height: 0 }}
+                    transition={{ duration: 0.3, ease: EASE }}
+                    className="overflow-hidden"
+                  >
+                    <div className="space-y-2 rounded-xl border border-stone-200/80 bg-gradient-to-br from-stone-50 to-white p-3">
+                      <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center">
+                        <span className="grid h-7 w-7 shrink-0 place-items-center self-start rounded-lg bg-[#881337]/[0.08] font-mono text-xs font-bold text-[#881337] sm:self-auto">
+                          {index + 1}
                         </span>
-                      </button>
+                        <input
+                          type="text"
+                          value={row.name}
+                          onChange={(e) => handleUpdateRow(index, 'name', e.target.value)}
+                          placeholder="Brand name (e.g. Bareeze)"
+                          aria-label={`Competitor ${index + 1} name`}
+                          className="rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25 sm:w-44"
+                        />
+                        <input
+                          type="url"
+                          value={row.url}
+                          onChange={(e) => handleUpdateRow(index, 'url', e.target.value)}
+                          placeholder="https://www.bareeze.com/sale"
+                          aria-label={`Competitor ${index + 1} sale or new-arrivals URL`}
+                          className="flex-1 rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
+                        />
 
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveRow(index)}
-                        aria-label={`Remove competitor ${index + 1}`}
-                        className="p-2 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                        <div className="flex shrink-0 items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCheckRow(index)}
+                            disabled={isRowChecking}
+                            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-gradient-to-br from-[#881337] to-[#6d0e2b] px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                checkingRowIndex === index ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>{checkingRowIndex === index ? 'Checking…' : 'Check now'}</span>
+                          </button>
 
-                  {savedComp?.lastError && (
-                    <div
-                      role="alert"
-                      className="px-3 py-2 rounded-md bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-800"
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
-                      <span>{savedComp.lastError}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveRow(index)}
+                            aria-label={`Remove competitor ${index + 1}`}
+                            className="rounded-md p-2 text-stone-400 transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {savedComp?.lastError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                          <span>{savedComp.lastError}</span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
           </div>
         </div>
 
-        {saveError && (
-          <div
-            role="alert"
-            className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800"
-          >
-            {saveError}
-          </div>
-        )}
-
-        {saveSuccess && (
-          <div
-            role="status"
-            className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs text-emerald-800"
-          >
-            <span>{saveSuccess}</span>
-            <button
-              type="button"
-              onClick={onAfterSaveNavigate}
-              className="font-semibold underline whitespace-nowrap shrink-0 cursor-pointer"
+        <AnimatePresence mode="wait">
+          {saveError && (
+            <motion.div
+              key="save-error"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              role="alert"
+              className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
             >
-              Go to Dashboard →
-            </button>
-          </div>
-        )}
+              {saveError}
+            </motion.div>
+          )}
 
-        <div className="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100">
+          {saveSuccess && (
+            <motion.div
+              key="save-success"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              role="status"
+              className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" />
+                {saveSuccess}
+              </span>
+              <button
+                type="button"
+                onClick={onAfterSaveNavigate}
+                className="shrink-0 whitespace-nowrap font-semibold underline cursor-pointer"
+              >
+                Go to Dashboard →
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
           <span className="text-xs text-stone-500">
             {isDemo
               ? 'Editing DEMO DATA watchlist (live workspace remains separate).'
               : 'Saved locally on the server.'}
           </span>
 
-          <button
+          <motion.button
             type="submit"
             disabled={saveLoading}
-            className="px-5 py-2.5 text-sm font-semibold text-white bg-stone-900 hover:bg-stone-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            className="shrink-0 whitespace-nowrap rounded-lg bg-stone-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-stone-800 disabled:opacity-50 cursor-pointer"
           >
             {saveLoading ? 'Saving…' : 'Save watchlist'}
-          </button>
+          </motion.button>
         </div>
-      </form>
+      </motion.form>
 
-      {/* Inline Parsed Products Table */}
-      <section
+      <motion.section
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: EASE, delay: 0.1 }}
         aria-labelledby="parsed-products-heading"
-        className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+        className="overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-soft"
       >
-        <div className="px-6 py-4 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h3
-              id="parsed-products-heading"
-              className="font-display text-lg font-bold text-stone-900"
-            >
-              Parsed Products
-            </h3>
-            <p className="text-xs text-stone-500 mt-0.5 tabular-nums">
-              {activePreviewSnapshot
-                ? `${activePreviewComp?.name} · ${activePreviewSnapshot.products.length} products · Checked ${formatRelativeTime(activePreviewSnapshot.capturedAt)}`
-                : 'Click Check now on a competitor above to scrape and inspect its parsed products table.'}
-            </p>
+        <div className="flex flex-col justify-between gap-3 border-b border-stone-200/80 px-6 py-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            {activePreviewComp ? (
+              <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg ring-1 ring-stone-200">
+                <img
+                  src={brandCover(activePreviewComp.name, 160, 160)}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              </span>
+            ) : (
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#c6a15b]/15 text-[#a8843f]">
+                <Sparkles className="h-5 w-5" />
+              </span>
+            )}
+            <div>
+              <h3
+                id="parsed-products-heading"
+                className="font-display text-lg font-bold text-stone-900"
+              >
+                Parsed Products
+                {activePreviewComp && (
+                  <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 align-middle text-[10px] font-semibold text-stone-600">
+                    {brandMonogram(activePreviewComp.name)}
+                  </span>
+                )}
+              </h3>
+              <p className="mt-0.5 text-xs text-stone-500 tabular-nums">
+                {activePreviewSnapshot
+                  ? `${activePreviewComp?.name} · ${activePreviewSnapshot.products.length} products · Checked ${formatRelativeTime(activePreviewSnapshot.capturedAt)}`
+                  : 'Click Check now on a competitor above to scrape and inspect its parsed products table.'}
+              </p>
+            </div>
           </div>
 
           {competitorsWithSnapshots.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-lg">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-stone-100 p-1">
               {competitorsWithSnapshots.map((comp) => (
                 <button
                   key={comp.id}
                   type="button"
                   onClick={() => setSelectedPreviewCompId(comp.id)}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     activePreviewComp?.id === comp.id
-                      ? 'bg-white text-stone-900 shadow-xs'
+                      ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
@@ -379,7 +497,7 @@ export function SetupView({
         </div>
 
         <ProductsTable products={activePreviewSnapshot?.products ?? []} />
-      </section>
+      </motion.section>
     </div>
   );
 }

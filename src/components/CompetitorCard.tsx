@@ -1,6 +1,9 @@
-import { AlertTriangle, ExternalLink, Package, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Package, RefreshCw, TrendingDown } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { CheckSnapshot, Competitor } from '../types';
+import { brandCover, brandMonogram } from '../utils/imagery';
 import { extractHostname, formatRelativeTime } from '../utils/format';
+import { AnimatedNumber, EASE } from './motion';
 
 interface CompetitorCardProps {
   competitor: Competitor;
@@ -20,73 +23,144 @@ export function CompetitorCard({
   const productCount = latestSnapshot?.products.length ?? 0;
   const host = extractHostname(competitor.url);
 
+  let maxDiscount = 0;
+  let discountedCount = 0;
+  for (const product of latestSnapshot?.products ?? []) {
+    const discount =
+      product.discountPercent && product.discountPercent > 0
+        ? product.discountPercent
+        : product.originalPrice && product.currentPrice && product.originalPrice > product.currentPrice
+          ? Math.round(((product.originalPrice - product.currentPrice) / product.originalPrice) * 100)
+          : 0;
+    if (discount > 0) {
+      discountedCount += 1;
+      maxDiscount = Math.max(maxDiscount, discount);
+    }
+  }
+
   return (
-    <article className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col justify-between gap-4">
-      <div>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="font-display text-lg font-bold text-stone-900 truncate">
-              {competitor.name}
-            </h3>
-            <a
-              href={competitor.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-[#881337] transition-colors mt-0.5 max-w-full"
-            >
-              <span className="truncate">{host}</span>
-              <ExternalLink className="w-3 h-3 shrink-0" />
-            </a>
+    <motion.article
+      layout
+      whileHover={{ y: -6 }}
+      transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-stone-200/90 bg-white shadow-soft transition-shadow hover:shadow-lift"
+    >
+      <div className="relative h-28 overflow-hidden">
+        <img
+          src={brandCover(competitor.name, 640, 280)}
+          alt={`${competitor.name} cover`}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-stone-950/75 via-stone-950/20 to-transparent" />
+
+        <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/95 text-[11px] font-bold text-[#881337] shadow-sm backdrop-blur">
+              {brandMonogram(competitor.name)}
+            </span>
+            <div className="min-w-0">
+              <h3 className="truncate font-display text-base font-bold leading-tight text-white">
+                {competitor.name}
+              </h3>
+              <a
+                href={competitor.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex max-w-full items-center gap-1 text-[11px] text-white/75 transition-colors hover:text-white"
+              >
+                <span className="truncate">{host}</span>
+                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              </a>
+            </div>
           </div>
 
-          <div className="text-right shrink-0">
-            <span className="font-mono tabular-nums text-lg font-semibold text-stone-900 block leading-none">
-              {competitor.changeCount}
+          <div className="shrink-0 rounded-lg bg-white/15 px-2 py-1 text-right backdrop-blur">
+            <span className="block font-mono text-base font-bold leading-none tabular-nums text-white">
+              <AnimatedNumber value={competitor.changeCount} />
             </span>
-            <span className="text-[11px] text-stone-500 mt-1 block">
+            <span className="mt-0.5 block text-[9px] uppercase tracking-wide text-white/70">
               {competitor.changeCount === 1 ? 'change' : 'changes'}
             </span>
           </div>
         </div>
+      </div>
 
-        <div className="mt-3 pt-3 border-t border-stone-100 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
-          <span>Checked {formatRelativeTime(competitor.lastCheckedAt)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{productCount} products</span>
+      <div className="flex flex-1 flex-col justify-between gap-4 p-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500/70" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              </span>
+              {formatRelativeTime(competitor.lastCheckedAt)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{productCount} products</span>
+          </div>
+
+          <div className="mt-3 rounded-xl border border-stone-100 bg-stone-50/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-500">
+                <TrendingDown className="h-3.5 w-3.5 text-[#a8843f]" />
+                Discount pulse
+              </span>
+              <span className="font-mono text-xs font-bold tabular-nums text-[#881337]">
+                {maxDiscount > 0 ? `Up to ${maxDiscount}%` : 'No markdowns'}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200/80">
+              <motion.div
+                initial={{ width: 0 }}
+                whileInView={{ width: `${Math.min(100, maxDiscount)}%` }}
+                viewport={{ once: true }}
+                transition={{ duration: 1, ease: EASE, delay: 0.15 }}
+                className="h-full rounded-full bg-gradient-to-r from-[#881337] via-[#b45309] to-[#c6a15b]"
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-stone-500 tabular-nums">
+              {productCount === 0
+                ? 'Awaiting first scrape'
+                : discountedCount === 0
+                  ? `0 of ${productCount} products discounted`
+                  : `${discountedCount} of ${productCount} products on sale`}
+            </p>
+          </div>
+
+          {competitor.lastError && (
+            <div
+              role="alert"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <p className="leading-snug">{competitor.lastError}</p>
+            </div>
+          )}
         </div>
 
-        {competitor.lastError && (
-          <div
-            role="alert"
-            className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2 text-xs text-red-800"
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => onInspectProducts(competitor)}
+            disabled={!latestSnapshot}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-900 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-            <p className="leading-snug">{competitor.lastError}</p>
-          </div>
-        )}
-      </div>
+            <Package className="h-3.5 w-3.5" />
+            <span>View products</span>
+          </button>
 
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <button
-          type="button"
-          onClick={() => onInspectProducts(competitor)}
-          disabled={!latestSnapshot}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Package className="w-3.5 h-3.5" />
-          <span>View products</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onCheckSingle(competitor.id)}
-          disabled={isChecking}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 hover:text-stone-900 hover:bg-stone-100 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
-          <span>Re-check</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onCheckSingle(competitor.id)}
+            disabled={isChecking}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-[#881337]/[0.07] hover:text-[#881337] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isChecking ? 'animate-spin' : ''}`} />
+            <span>Re-check</span>
+          </button>
+        </div>
       </div>
-    </article>
+    </motion.article>
   );
 }

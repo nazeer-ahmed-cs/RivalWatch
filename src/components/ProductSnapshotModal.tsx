@@ -1,6 +1,9 @@
+import { useEffect } from 'react';
 import { ExternalLink, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { CheckSnapshot, Competitor } from '../types';
 import { formatShortDate } from '../utils/format';
+import { brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
 
 interface ProductSnapshotModalProps {
@@ -9,64 +12,100 @@ interface ProductSnapshotModalProps {
   onClose: () => void;
 }
 
+const EASE = [0.22, 1, 0.36, 1] as const;
+
 export function ProductSnapshotModal({
   competitor,
   snapshot,
   onClose,
 }: ProductSnapshotModalProps) {
-  if (!competitor || !snapshot) return null;
+  useEffect(() => {
+    if (!competitor) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [competitor, onClose]);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="snapshot-modal-title"
-      className="fixed inset-0 z-50 bg-stone-950/40 backdrop-blur-[2px] flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white border border-stone-200 rounded-xl w-full max-w-3xl max-h-[85vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-6 py-4 border-b border-stone-200 flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h3
-              id="snapshot-modal-title"
-              className="font-display text-xl font-bold text-stone-900 truncate"
-            >
-              {competitor.name} — Extracted Products
-            </h3>
-            <p className="text-xs text-stone-500 mt-0.5 flex flex-wrap items-center gap-x-2">
-              <span>Captured {formatShortDate(snapshot.capturedAt)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{snapshot.products.length} products</span>
-              <span aria-hidden="true">·</span>
-              <a
-                href={competitor.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 hover:text-[#881337]"
-              >
-                <span>Sale page</span>
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close products snapshot"
-            className="p-2 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+    <AnimatePresence>
+      {competitor && snapshot && (
+        <motion.div
+          key="snapshot-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="snapshot-modal-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.25 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-sm"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 16, scale: 0.97 }}
+            transition={{ duration: 0.35, ease: EASE }}
+            className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-lift"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+            <div className="relative h-24 shrink-0 overflow-hidden">
+              <img
+                src={brandCover(competitor.name, 960, 260)}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-stone-950/85 via-stone-950/40 to-stone-950/10" />
 
-        <div className="overflow-y-auto">
-          <ProductsTable products={snapshot.products} />
-        </div>
-      </div>
-    </div>
+              <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/95 text-sm font-bold text-[#881337] shadow-sm">
+                    {brandMonogram(competitor.name)}
+                  </span>
+                  <div className="min-w-0">
+                    <h3
+                      id="snapshot-modal-title"
+                      className="truncate font-display text-lg font-bold text-white sm:text-xl"
+                    >
+                      {competitor.name}
+                    </h3>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-white/75">
+                      <span>Captured {formatShortDate(snapshot.capturedAt)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{snapshot.products.length} products</span>
+                      <span aria-hidden="true">·</span>
+                      <a
+                        href={competitor.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 hover:text-white"
+                      >
+                        <span>Sale page</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close products snapshot"
+                  className="shrink-0 rounded-lg bg-white/15 p-2 text-white backdrop-blur transition-colors hover:bg-white/25 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto">
+              <ProductsTable products={snapshot.products} />
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
