@@ -18,7 +18,9 @@ All Olostep calls run exclusively on the Node/Express server (`server/olostep.ts
 - **Scrape with `llm_extract` (`POST https://api.olostep.com/v1/scrapes`)**: Requests `formats: ["json"]` with an extraction prompt returning a structured `products` array (`name`, `product_url`, `current_price`, `original_price`, `currency`, `discount_percent`, `category`). A defensive server-side normalizer parses `result.json_content` and handles variant extractor keys (`price_usd`, `price_gbp`, `price_rs`, etc.).
 - **`wait_before_scraping: 5000`**: Waits 5 seconds for JavaScript-rendered Shopify, Magento, and custom fashion storefronts to hydrate product cards and sale badges before extracting.
 - **Snapshot diffing**: Each check appends a timestamped product snapshot per competitor and diffs it against the previous check to detect price drops/rises, new arrivals, removed items, and `% OFF` changes.
-- **Storefront currency behavior (honest note)**: Olostep does not currently provide a Pakistan proxy location, so international-aware Pakistani fashion storefronts often render prices in `USD` or `GBP` rather than `PKR`. RivalWatch preserves each storefront's displayed currency (`USD 47.20`, `GBP 35.00`, `PKR 4,990`), never converts currencies, and only compares prices when both snapshots share the same currency.
+- **Storefront currency & sample behavior (honest notes)**:
+  - Olostep does not currently provide a Pakistan proxy location, so international-aware Pakistani fashion storefronts often render prices in `USD` or `GBP` rather than `PKR`. RivalWatch preserves each storefront's displayed currency (`USD 47.20`, `GBP 35.00`, `PKR 4,990`), never converts currencies, and only compares prices when both snapshots share the same currency.
+  - A single page scrape typically extracts the first ~16 rendered products from the page, so RivalWatch treats each snapshot as a top-of-page product sample.
 
 ## Environment Variables
 

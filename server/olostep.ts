@@ -189,7 +189,17 @@ export function normalizeExtractedProducts(
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
-    parsed = JSON.parse(cleaned);
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const startIdx = cleaned.indexOf('{');
+      const endIdx = cleaned.lastIndexOf('}');
+      if (startIdx !== -1 && endIdx > startIdx) {
+        parsed = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+      } else {
+        throw new Error('Invalid JSON in json_content');
+      }
+    }
   }
 
   let rawList: unknown[] = [];

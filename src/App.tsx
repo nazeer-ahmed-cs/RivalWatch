@@ -11,7 +11,7 @@ import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavTab>('setup');
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [isChecking, setIsChecking] = useState(false);
   const [isRefreshingDigest, setIsRefreshingDigest] = useState(false);
@@ -32,6 +32,12 @@ export default function App() {
       if (!res.ok) throw new Error('Could not load workspace.');
       const data = (await res.json()) as WorkspaceState;
       setWorkspace(data);
+      // Land on Dashboard if snapshots or Demo Mode exist; otherwise start cleanly on Setup (Step 1)
+      if (data.isDemo || data.snapshots.length > 0) {
+        setActiveTab('dashboard');
+      } else {
+        setActiveTab('setup');
+      }
     } catch (err) {
       setBannerMessage({
         type: 'error',
@@ -54,6 +60,11 @@ export default function App() {
       const data = (await res.json()) as WorkspaceState;
       setWorkspace(data);
       setInspectingCompetitor(null);
+      if (enabled) {
+        setActiveTab('dashboard');
+      } else if (data.snapshots.length === 0) {
+        setActiveTab('setup');
+      }
     } catch (err) {
       setBannerMessage({
         type: 'error',
@@ -88,7 +99,7 @@ export default function App() {
   async function handleSaveSetup(
     profile: WorkspaceState['profile'],
     competitorsInput: Array<{ id?: string; name: string; url: string }>
-  ) {
+  ): Promise<WorkspaceState> {
     const res = await fetch('/api/setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -98,7 +109,22 @@ export default function App() {
     if (!res.ok) {
       throw new Error(data.error || 'Failed to save setup.');
     }
-    setWorkspace(data as WorkspaceState);
+    const saved = data as WorkspaceState;
+    setWorkspace(saved);
+    return saved;
+  }
+
+  async function handleCheckSingleAfterSave(
+    profile: WorkspaceState['profile'],
+    competitorsInput: Array<{ id?: string; name: string; url: string }>,
+    competitorIndex: number
+  ) {
+    const saved = await handleSaveSetup(profile, competitorsInput);
+    const target = saved.competitors[competitorIndex];
+    if (!target) {
+      throw new Error('Could not locate competitor to check.');
+    }
+    await handleCheckNow(target.id);
   }
 
   async function handleCheckNow(competitorId?: string) {
@@ -123,12 +149,13 @@ export default function App() {
       setWorkspace(data.workspace);
 
       const failedCount = data.results.filter((r) => !r.ok).length;
+      const totalProducts = data.results.reduce((sum, r) => sum + r.productsExtracted, 0);
       const totalChanges = data.results.reduce((sum, r) => sum + r.changesDetected, 0);
 
       if (data.digestError) {
         setBannerMessage({
           type: 'error',
-          text: `Snapshots saved, but digest failed: ${data.digestError}`,
+          text: `Extracted ${totalProducts} product(s), but digest failed: ${data.digestError}`,
         });
       } else if (failedCount > 0) {
         setBannerMessage({
@@ -140,7 +167,7 @@ export default function App() {
           type: 'info',
           text: workspace.isDemo
             ? 'DEMO DATA check complete — displaying 5-day price war, new arrivals, and digest.'
-            : `Checked ${data.results.length} brand(s) and detected ${totalChanges} change(s).`,
+            : `Checked ${data.results.length} brand(s): ${totalProducts} product(s) extracted, ${totalChanges} change(s) detected.`,
         });
       }
     } catch (err) {
@@ -308,8 +335,13 @@ export default function App() {
           <SetupView
             profile={workspace.profile}
             competitors={workspace.competitors}
+            snapshots={workspace.snapshots}
             isDemo={workspace.isDemo}
-            onSaveSetup={handleSaveSetup}
+            isChecking={isChecking}
+            onSaveSetup={async (p, c) => {
+              await handleSaveSetup(p, c);
+            }}
+            onCheckSingleAfterSave={handleCheckSingleAfterSave}
             onAfterSaveNavigate={() => setActiveTab('dashboard')}
           />
         ) : activeTab === 'timeline' ? (

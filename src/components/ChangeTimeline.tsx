@@ -262,7 +262,8 @@ export function ChangeTimeline({
                       </span>
                       {showWasPrice && (
                         <span className="font-mono tabular-nums text-xs text-stone-500 block mt-0.5">
-                          was {formatCurrencyPrice(change.oldPrice, change.currency)}
+                          (was {formatCurrencyPrice(change.oldPrice, change.currency)}
+                          {change.discountPercent ? `, ${change.discountPercent}% off` : ''})
                         </span>
                       )}
                     </td>

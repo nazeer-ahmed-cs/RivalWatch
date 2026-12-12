@@ -24,9 +24,26 @@ interface PersistedData {
 function createDefaultLiveWorkspace(): WorkspaceState {
   return {
     profile: {
-      name: '',
+      name: 'My Fashion Brand',
     },
-    competitors: [],
+    competitors: [
+      {
+        id: 'comp-bareeze',
+        name: 'Bareeze',
+        url: 'https://www.bareeze.com/sale',
+        lastCheckedAt: null,
+        lastError: null,
+        changeCount: 0,
+      },
+      {
+        id: 'comp-khaadi',
+        name: 'Khaadi',
+        url: 'https://pk.khaadi.com/',
+        lastCheckedAt: null,
+        lastError: null,
+        changeCount: 0,
+      },
+    ],
     snapshots: [],
     changes: [],
     digest: null,
