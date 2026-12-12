@@ -2,15 +2,12 @@ export type ChangeType =
   | 'price_decrease'
   | 'price_increase'
   | 'new_item'
-  | 'removed_item'
-  | 'new_deal';
+  | 'removed_item';
 
 export interface MenuItem {
   name: string;
   price: number | null;
-  priceText?: string;
-  dealText: string | null;
-  category?: string;
+  category: string;
 }
 
 export interface Competitor {
@@ -22,13 +19,13 @@ export interface Competitor {
   changeCount: number;
 }
 
-export interface DailySnapshot {
+export interface CheckSnapshot {
+  id: string;
   competitorId: string;
   competitorName: string;
   date: string; // YYYY-MM-DD
   capturedAt: string; // ISO timestamp
   items: MenuItem[];
-  sourceTitle?: string;
 }
 
 export interface PriceChange {
@@ -36,12 +33,11 @@ export interface PriceChange {
   competitor: string;
   competitorId: string;
   item: string;
+  category: string;
   oldPrice: number | null;
   newPrice: number | null;
   type: ChangeType;
-  date: string; // YYYY-MM-DD
-  dealText?: string | null;
-  previousDealText?: string | null;
+  date: string; // ISO timestamp or YYYY-MM-DD
 }
 
 export interface DigestReport {
@@ -58,7 +54,7 @@ export interface RestaurantProfile {
 export interface WorkspaceState {
   profile: RestaurantProfile;
   competitors: Competitor[];
-  snapshots: DailySnapshot[];
+  snapshots: CheckSnapshot[];
   changes: PriceChange[];
   digest: DigestReport | null;
   isDemo: boolean;

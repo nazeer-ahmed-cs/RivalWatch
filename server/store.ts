@@ -1,6 +1,13 @@
 import fs from 'fs';
 import path from 'path';
-import type { Competitor, DailySnapshot, DigestReport, PriceChange, RestaurantProfile, WorkspaceState } from '../src/types.ts';
+import type {
+  CheckSnapshot,
+  Competitor,
+  DigestReport,
+  PriceChange,
+  RestaurantProfile,
+  WorkspaceState,
+} from '../src/types.ts';
 import { buildDemoWorkspace } from './demoData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -16,7 +23,7 @@ function createDefaultLiveWorkspace(): WorkspaceState {
   return {
     profile: {
       name: '',
-      city: '',
+      city: 'Lahore',
     },
     competitors: [],
     snapshots: [],
@@ -136,38 +143,22 @@ export function updateWorkspaceSetup(
   return getActiveWorkspace();
 }
 
-export function saveWorkspaceCheckResults(
+export function appendCheckResults(
   updatedCompetitors: Competitor[],
-  newSnapshots: DailySnapshot[],
-  newChangesByCompetitorDay: Map<string, PriceChange[]>,
+  newSnapshots: CheckSnapshot[],
+  newChanges: PriceChange[],
   digest: DigestReport | null
 ): WorkspaceState {
   const store = readStore();
   const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
-  // Upsert one snapshot per competitor per day
-  const snapshotMap = new Map<string, DailySnapshot>();
-  for (const snap of target.snapshots) {
-    snapshotMap.set(`${snap.competitorId}::${snap.date}`, snap);
-  }
-  for (const snap of newSnapshots) {
-    snapshotMap.set(`${snap.competitorId}::${snap.date}`, snap);
-  }
-  target.snapshots = Array.from(snapshotMap.values()).sort((a, b) =>
-    a.date.localeCompare(b.date)
+  // Store one snapshot per competitor per check, with timestamp
+  target.snapshots = [...target.snapshots, ...newSnapshots].sort((a, b) =>
+    a.capturedAt.localeCompare(b.capturedAt)
   );
 
-  // Replace changes for the checked (competitorId, date) pairs so re-checking today stays idempotent
-  const replacedKeys = new Set(newChangesByCompetitorDay.keys());
-  const retainedChanges = target.changes.filter(
-    (c) => !replacedKeys.has(`${c.competitorId}::${c.date}`)
-  );
-  const addedChanges: PriceChange[] = [];
-  for (const list of newChangesByCompetitorDay.values()) {
-    addedChanges.push(...list);
-  }
-
-  target.changes = [...addedChanges, ...retainedChanges].sort((a, b) =>
+  // Prepend newly detected changes (newest first)
+  target.changes = [...newChanges, ...target.changes].sort((a, b) =>
     b.date.localeCompare(a.date)
   );
 

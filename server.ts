@@ -3,15 +3,15 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import type { CheckNowResponse, Competitor, DailySnapshot, PriceChange } from './src/types.ts';
+import type { CheckNowResponse, CheckSnapshot, Competitor, PriceChange } from './src/types.ts';
 import { diffSnapshots } from './server/diffEngine.ts';
-import { extractMenuFromMarkdown, generateDigestFromChanges } from './server/gemini.ts';
-import { scrapeWithOlostep, searchCompetitorsWithOlostep } from './server/olostep.ts';
+import { generateDigestFromChanges } from './server/gemini.ts';
+import { scrapeMenuWithOlostep, searchCompetitorsWithOlostep } from './server/olostep.ts';
 import {
+  appendCheckResults,
   getActiveWorkspace,
   resetDemoWorkspace,
   saveDigest,
-  saveWorkspaceCheckResults,
   setDemoMode,
   updateWorkspaceSetup,
 } from './server/store.ts';
@@ -117,10 +117,10 @@ app.post('/api/scrape', async (req, res) => {
     return;
   }
 
-  const today = new Date().toISOString().slice(0, 10);
   const nowIso = new Date().toISOString();
+  const today = nowIso.slice(0, 10);
 
-  // In Demo Mode, verify seeded demo rivals smoothly without failing on illustrative domains
+  // Demo mode runs strictly on isolated demo data without mixing with live scrapes
   if (workspace.isDemo) {
     const results: CheckNowResponse['results'] = [];
     const updatedCompetitors: Competitor[] = [];
@@ -128,9 +128,9 @@ app.post('/api/scrape', async (req, res) => {
     for (const comp of workspace.competitors) {
       const latestSnap = workspace.snapshots
         .filter((s) => s.competitorId === comp.id)
-        .sort((a, b) => b.date.localeCompare(a.date))[0];
-      const todayChanges = workspace.changes.filter(
-        (c) => c.competitorId === comp.id && c.date === today
+        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+      const latestChanges = workspace.changes.filter(
+        (c) => c.competitorId === comp.id && c.date.slice(0, 10) === today
       );
 
       updatedCompetitors.push({
@@ -144,7 +144,7 @@ app.post('/api/scrape', async (req, res) => {
         competitorName: comp.name,
         ok: true,
         itemsExtracted: latestSnap?.items.length ?? 0,
-        changesDetected: todayChanges.length,
+        changesDetected: latestChanges.length,
       });
     }
 
@@ -153,125 +153,140 @@ app.post('/api/scrape', async (req, res) => {
 
     if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY') {
       try {
-        const latestDayChanges = workspace.changes.filter((c) => c.date === today);
-        const summary = await generateDigestFromChanges(
-          workspace.profile,
-          latestDayChanges.length > 0 ? latestDayChanges : workspace.changes
+        const latestDayChanges = workspace.changes.filter(
+          (c) => c.date.slice(0, 10) === today
         );
+        const changesForDigest =
+          latestDayChanges.length > 0 ? latestDayChanges : workspace.changes;
+        const summary = await generateDigestFromChanges(workspace.profile, changesForDigest);
         nextDigest = {
           summary,
           generatedAt: nowIso,
-          changeCount: (latestDayChanges.length > 0 ? latestDayChanges : workspace.changes).length,
+          changeCount: changesForDigest.length,
         };
       } catch (err) {
         digestError = err instanceof Error ? err.message : 'Could not refresh digest.';
       }
     }
 
-    const updated = saveWorkspaceCheckResults(
-      updatedCompetitors,
-      [],
-      new Map(),
-      nextDigest
-    );
+    const updated = appendCheckResults(updatedCompetitors, [], [], nextDigest);
     res.json({ workspace: updated, results, digestError } satisfies CheckNowResponse);
     return;
   }
 
-  // Live scraping via Olostep + Gemini menu extraction
+  // Live scraping: scrape target competitors in parallel
+  const competitorsToScrape = targetCompetitorId
+    ? workspace.competitors.filter((c) => c.id === targetCompetitorId)
+    : workspace.competitors;
+
+  const scrapeTasks = await Promise.allSettled(
+    competitorsToScrape.map(async (comp) => {
+      const { items } = await scrapeMenuWithOlostep(comp.url);
+      return { comp, items };
+    })
+  );
+
+  const outcomeById = new Map<
+    string,
+    | { ok: true; snapshot: CheckSnapshot; changes: PriceChange[] }
+    | { ok: false; error: string }
+  >();
+
+  for (let idx = 0; idx < competitorsToScrape.length; idx++) {
+    const comp = competitorsToScrape[idx];
+    const settled = scrapeTasks[idx];
+
+    if (settled.status === 'fulfilled') {
+      const checkTimestamp = new Date().toISOString();
+      const nextSnapshot: CheckSnapshot = {
+        id: `${comp.id}-${Date.now()}-${idx}`,
+        competitorId: comp.id,
+        competitorName: comp.name,
+        date: checkTimestamp.slice(0, 10),
+        capturedAt: checkTimestamp,
+        items: settled.value.items,
+      };
+
+      const previousSnapshot = workspace.snapshots
+        .filter((s) => s.competitorId === comp.id)
+        .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+
+      const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+      outcomeById.set(comp.id, {
+        ok: true,
+        snapshot: nextSnapshot,
+        changes: detectedChanges,
+      });
+    } else {
+      const reason = settled.reason;
+      const errorMessage =
+        reason instanceof Error ? reason.message : 'Failed to scrape competitor page.';
+      outcomeById.set(comp.id, { ok: false, error: errorMessage });
+    }
+  }
+
   const updatedCompetitors: Competitor[] = [];
-  const newSnapshots: DailySnapshot[] = [];
-  const newChangesByCompetitorDay = new Map<string, PriceChange[]>();
+  const newSnapshots: CheckSnapshot[] = [];
+  const newChanges: PriceChange[] = [];
   const results: CheckNowResponse['results'] = [];
 
   for (const comp of workspace.competitors) {
-    if (targetCompetitorId && comp.id !== targetCompetitorId) {
+    const outcome = outcomeById.get(comp.id);
+    if (!outcome) {
       updatedCompetitors.push(comp);
       continue;
     }
 
-    try {
-      const scraped = await scrapeWithOlostep(comp.url);
-      const items = await extractMenuFromMarkdown(scraped.markdown, comp.name);
-
-      if (items.length === 0) {
-        throw new Error(
-          'No menu items or prices could be found on this page. Try a direct menu or deals URL.'
-        );
-      }
-
-      const nextSnapshot: DailySnapshot = {
-        competitorId: comp.id,
-        competitorName: comp.name,
-        date: today,
-        capturedAt: nowIso,
-        items,
-        sourceTitle: scraped.title,
-      };
-
-      // Find the most recent snapshot from an earlier day to diff against
-      const previousSnapshot = workspace.snapshots
-        .filter((s) => s.competitorId === comp.id && s.date < today)
-        .sort((a, b) => b.date.localeCompare(a.date))[0];
-
-      const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
-      newSnapshots.push(nextSnapshot);
-      newChangesByCompetitorDay.set(`${comp.id}::${today}`, detectedChanges);
-
+    if (outcome.ok) {
+      newSnapshots.push(outcome.snapshot);
+      newChanges.push(...outcome.changes);
       updatedCompetitors.push({
         ...comp,
-        lastCheckedAt: nowIso,
+        lastCheckedAt: outcome.snapshot.capturedAt,
         lastError: null,
       });
-
       results.push({
         competitorId: comp.id,
         competitorName: comp.name,
         ok: true,
-        itemsExtracted: items.length,
-        changesDetected: detectedChanges.length,
+        itemsExtracted: outcome.snapshot.items.length,
+        changesDetected: outcome.changes.length,
       });
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to scrape competitor page.';
+    } else {
       updatedCompetitors.push({
         ...comp,
         lastCheckedAt: nowIso,
-        lastError: errorMessage,
+        lastError: outcome.error,
       });
-
       results.push({
         competitorId: comp.id,
         competitorName: comp.name,
         ok: false,
         itemsExtracted: 0,
         changesDetected: 0,
-        error: errorMessage,
+        error: outcome.error,
       });
     }
   }
 
-  // Persist snapshots and changes first
-  let updatedWorkspace = saveWorkspaceCheckResults(
+  let updatedWorkspace = appendCheckResults(
     updatedCompetitors,
     newSnapshots,
-    newChangesByCompetitorDay,
+    newChanges,
     null
   );
 
-  // Generate Gemini digest if at least one competitor succeeded
+  // Send only the newly detected changes from this check to Gemini for the digest
   let digestError: string | undefined;
   const anySucceeded = results.some((r) => r.ok);
 
   if (anySucceeded) {
     try {
-      const todaysChanges = updatedWorkspace.changes.filter((c) => c.date === today);
-      const changesForDigest =
-        todaysChanges.length > 0 ? todaysChanges : updatedWorkspace.changes.slice(0, 15);
-      const summary = await generateDigestFromChanges(updatedWorkspace.profile, changesForDigest);
+      const summary = await generateDigestFromChanges(updatedWorkspace.profile, newChanges);
       updatedWorkspace = saveDigest({
         summary,
         generatedAt: new Date().toISOString(),
-        changeCount: changesForDigest.length,
+        changeCount: newChanges.length,
       });
     } catch (err) {
       digestError = err instanceof Error ? err.message : 'Failed to generate Gemini digest.';
@@ -288,9 +303,11 @@ app.post('/api/scrape', async (req, res) => {
 app.post('/api/digest', async (_req, res) => {
   const workspace = getActiveWorkspace();
   try {
-    const today = new Date().toISOString().slice(0, 10);
-    const todaysChanges = workspace.changes.filter((c) => c.date === today);
-    const relevantChanges = todaysChanges.length > 0 ? todaysChanges : workspace.changes;
+    const latestDate = workspace.changes[0]?.date.slice(0, 10);
+    const relevantChanges = latestDate
+      ? workspace.changes.filter((c) => c.date.slice(0, 10) === latestDate)
+      : workspace.changes;
+
     const summary = await generateDigestFromChanges(workspace.profile, relevantChanges);
     const updated = saveDigest({
       summary,

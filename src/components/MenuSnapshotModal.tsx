@@ -1,10 +1,10 @@
-import { X, ExternalLink, Tag } from 'lucide-react';
-import type { Competitor, DailySnapshot } from '../types';
-import { formatRs, formatShortDate } from '../utils/format';
+import { X, ExternalLink } from 'lucide-react';
+import type { CheckSnapshot, Competitor } from '../types';
+import { formatPublishedRs, formatShortDate } from '../utils/format';
 
 interface MenuSnapshotModalProps {
   competitor: Competitor | null;
-  snapshot: DailySnapshot | undefined;
+  snapshot: CheckSnapshot | undefined;
   onClose: () => void;
 }
 
@@ -36,7 +36,7 @@ export function MenuSnapshotModal({
               {competitor.name} — Menu Snapshot
             </h3>
             <p className="text-xs text-stone-500 mt-0.5 flex flex-wrap items-center gap-x-2">
-              <span>Captured {formatShortDate(snapshot.date)}</span>
+              <span>Captured {formatShortDate(snapshot.capturedAt)}</span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{snapshot.items.length} items</span>
               <span aria-hidden="true">·</span>
@@ -70,22 +70,19 @@ export function MenuSnapshotModal({
             >
               <div className="min-w-0">
                 <p className="text-sm font-medium text-stone-900">{item.name}</p>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500 mt-0.5">
-                  <span>{item.category || 'Menu'}</span>
-                  {item.dealText ? (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1 text-[#B45309]">
-                        <Tag className="w-3 h-3 shrink-0" />
-                        <span>{item.dealText}</span>
-                      </span>
-                    </>
-                  ) : null}
-                </div>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  {item.category || 'Menu'}
+                </p>
               </div>
 
-              <span className="font-mono tabular-nums text-sm font-semibold text-stone-900 whitespace-nowrap shrink-0">
-                {item.price !== null ? formatRs(item.price) : item.priceText || '—'}
+              <span
+                className={`font-mono tabular-nums text-sm whitespace-nowrap shrink-0 ${
+                  item.price !== null
+                    ? 'font-semibold text-stone-900'
+                    : 'text-xs font-medium text-stone-500'
+                }`}
+              >
+                {formatPublishedRs(item.price)}
               </span>
             </div>
           ))}

@@ -6,7 +6,7 @@ import { DigestPanel } from './components/DigestPanel';
 import { Header, type NavTab } from './components/Header';
 import { MenuSnapshotModal } from './components/MenuSnapshotModal';
 import { SetupView } from './components/SetupView';
-import type { CheckNowResponse, Competitor, DailySnapshot, WorkspaceState } from './types';
+import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from './types';
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
@@ -172,11 +172,11 @@ export default function App() {
     }
   }
 
-  function getLatestSnapshotFor(competitorId: string): DailySnapshot | undefined {
+  function getLatestSnapshotFor(competitorId: string): CheckSnapshot | undefined {
     if (!workspace) return undefined;
     return workspace.snapshots
       .filter((s) => s.competitorId === competitorId)
-      .sort((a, b) => b.date.localeCompare(a.date))[0];
+      .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
   }
 
   const inspectingSnapshot = inspectingCompetitor
@@ -261,7 +261,7 @@ export default function App() {
         <div className="bg-amber-50 border-b border-amber-200">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
             <p className="font-medium">
-              Demo Data Active — Showing 5 days of seeded sample snapshots, price diffs, and digest for 3 Lahore restaurants.
+              <strong className="font-bold tracking-wide">DEMO DATA</strong> — Showing 5 days of seeded sample history for 3 fictional Lahore restaurants. Live mode never mixes with demo data.
             </p>
             <button
               type="button"

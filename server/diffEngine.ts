@@ -1,17 +1,17 @@
-import type { DailySnapshot, MenuItem, PriceChange } from '../src/types.ts';
+import type { CheckSnapshot, MenuItem, PriceChange } from '../src/types.ts';
 
-function normalizeName(name: string): string {
+export function normalizeItemName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[®™'"]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .replace(/[^\w\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function diffSnapshots(
-  previousSnapshot: DailySnapshot | undefined,
-  nextSnapshot: DailySnapshot
+  previousSnapshot: CheckSnapshot | undefined,
+  nextSnapshot: CheckSnapshot
 ): PriceChange[] {
   if (!previousSnapshot) {
     return [];
@@ -20,33 +20,38 @@ export function diffSnapshots(
   const changes: PriceChange[] = [];
   const prevByKey = new Map<string, MenuItem>();
   for (const item of previousSnapshot.items) {
-    prevByKey.set(normalizeName(item.name), item);
+    const key = normalizeItemName(item.name);
+    if (key) prevByKey.set(key, item);
   }
 
   const nextByKey = new Map<string, MenuItem>();
   for (const item of nextSnapshot.items) {
-    nextByKey.set(normalizeName(item.name), item);
+    const key = normalizeItemName(item.name);
+    if (key) nextByKey.set(key, item);
   }
 
-  // Check for price changes, new deals, and new items
+  const changeDate = nextSnapshot.capturedAt;
+
+  // 1. New items & Price increases/decreases
   for (const [key, nextItem] of nextByKey.entries()) {
     const prevItem = prevByKey.get(key);
 
     if (!prevItem) {
       changes.push({
-        id: `${nextSnapshot.competitorId}-${nextSnapshot.date}-new-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-new-${key.replace(/\s+/g, '-')}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
         item: nextItem.name,
+        category: nextItem.category || 'Menu',
+        type: 'new_item',
         oldPrice: null,
         newPrice: nextItem.price,
-        type: 'new_item',
-        date: nextSnapshot.date,
-        dealText: nextItem.dealText,
+        date: changeDate,
       });
       continue;
     }
 
+    // Only compare prices when BOTH are non-null (never treat null as 0)
     if (
       prevItem.price !== null &&
       nextItem.price !== null &&
@@ -54,49 +59,32 @@ export function diffSnapshots(
     ) {
       const type = nextItem.price < prevItem.price ? 'price_decrease' : 'price_increase';
       changes.push({
-        id: `${nextSnapshot.competitorId}-${nextSnapshot.date}-${type}-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-${type}-${key.replace(/\s+/g, '-')}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
         item: nextItem.name,
-        oldPrice: prevItem.price,
-        newPrice: nextItem.price,
+        category: nextItem.category || prevItem.category || 'Menu',
         type,
-        date: nextSnapshot.date,
-        dealText: nextItem.dealText,
-      });
-    }
-
-    const prevDeal = (prevItem.dealText || '').trim();
-    const nextDeal = (nextItem.dealText || '').trim();
-    if (nextDeal && nextDeal.toLowerCase() !== prevDeal.toLowerCase()) {
-      changes.push({
-        id: `${nextSnapshot.competitorId}-${nextSnapshot.date}-deal-${key.replace(/\s+/g, '-')}`,
-        competitor: nextSnapshot.competitorName,
-        competitorId: nextSnapshot.competitorId,
-        item: nextItem.name,
         oldPrice: prevItem.price,
         newPrice: nextItem.price,
-        type: 'new_deal',
-        date: nextSnapshot.date,
-        dealText: nextDeal,
-        previousDealText: prevDeal || null,
+        date: changeDate,
       });
     }
   }
 
-  // Check for removed items
+  // 2. Removed items
   for (const [key, prevItem] of prevByKey.entries()) {
     if (!nextByKey.has(key)) {
       changes.push({
-        id: `${nextSnapshot.competitorId}-${nextSnapshot.date}-removed-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-removed-${key.replace(/\s+/g, '-')}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
         item: prevItem.name,
+        category: prevItem.category || 'Menu',
+        type: 'removed_item',
         oldPrice: prevItem.price,
         newPrice: null,
-        type: 'removed_item',
-        date: nextSnapshot.date,
-        dealText: prevItem.dealText,
+        date: changeDate,
       });
     }
   }

@@ -1,6 +1,6 @@
-export function formatRs(amount: number | null | undefined): string {
+export function formatPublishedRs(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
-    return '—';
+    return 'Price not published';
   }
   return `Rs. ${amount.toLocaleString('en-PK')}`;
 }
@@ -28,9 +28,10 @@ export function formatRelativeTime(isoString: string | null): string {
   });
 }
 
-export function formatShortDate(dateStr: string): string {
-  const parsed = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
+export function formatShortDate(dateOrIso: string): string {
+  const normalized = dateOrIso.includes('T') ? dateOrIso : `${dateOrIso}T00:00:00`;
+  const parsed = new Date(normalized);
+  if (Number.isNaN(parsed.getTime())) return dateOrIso;
   return parsed.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',

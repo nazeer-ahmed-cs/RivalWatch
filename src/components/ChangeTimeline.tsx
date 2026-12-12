@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Minus, Plus, Search, Tag } from 'lucide-react';
+import { ArrowDown, ArrowUp, Search } from 'lucide-react';
 import type { ChangeType, Competitor, PriceChange } from '../types';
-import { formatRs, formatShortDate } from '../utils/format';
+import { formatPublishedRs, formatShortDate } from '../utils/format';
 
 interface ChangeTimelineProps {
   changes: PriceChange[];
@@ -10,29 +10,34 @@ interface ChangeTimelineProps {
   onViewAll?: () => void;
 }
 
-const CHANGE_META: Record<
-  ChangeType,
-  { label: string; colorClass: string }
-> = {
-  price_decrease: { label: 'Price drop', colorClass: 'text-emerald-700' },
-  price_increase: { label: 'Price rise', colorClass: 'text-red-700' },
-  new_item: { label: 'New item', colorClass: 'text-amber-700' },
-  removed_item: { label: 'Removed', colorClass: 'text-stone-600' },
-  new_deal: { label: 'New deal', colorClass: 'text-[#C2410C]' },
-};
-
-function renderTypeIcon(type: ChangeType) {
+function renderChangeIndicator(type: ChangeType) {
   switch (type) {
     case 'price_decrease':
-      return <ArrowDown className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />;
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+          <ArrowDown className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+          <span>Price drop</span>
+        </span>
+      );
     case 'price_increase':
-      return <ArrowUp className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />;
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+          <ArrowUp className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />
+          <span>Price rise</span>
+        </span>
+      );
     case 'new_item':
-      return <Plus className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />;
+      return (
+        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-amber-50 text-amber-800 border border-amber-200 rounded">
+          NEW
+        </span>
+      );
     case 'removed_item':
-      return <Minus className="w-4 h-4 text-stone-500 shrink-0" aria-hidden="true" />;
-    case 'new_deal':
-      return <Tag className="w-4 h-4 text-[#E85D04] shrink-0" aria-hidden="true" />;
+      return (
+        <span className="inline-block px-1.5 py-0.5 text-[11px] font-bold tracking-wide bg-stone-100 text-stone-700 border border-stone-200 rounded">
+          REMOVED
+        </span>
+      );
   }
 }
 
@@ -56,7 +61,7 @@ export function ChangeTimeline({
         return false;
       }
       if (q) {
-        const haystack = `${change.item} ${change.competitor} ${change.dealText || ''}`.toLowerCase();
+        const haystack = `${change.item} ${change.competitor} ${change.category || ''}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -69,7 +74,6 @@ export function ChangeTimeline({
     { id: 'all', label: 'All' },
     { id: 'price_decrease', label: 'Price drops' },
     { id: 'price_increase', label: 'Price rises' },
-    { id: 'new_deal', label: 'New deals' },
     { id: 'new_item', label: 'New items' },
     { id: 'removed_item', label: 'Removed' },
   ];
@@ -161,7 +165,7 @@ export function ChangeTimeline({
           </p>
           <p className="text-xs text-stone-500 mt-1 max-w-md mx-auto">
             {changes.length === 0
-              ? 'First checks save a baseline snapshot for each competitor. When you check again on a new day, price drops, increases, new items, and deals will appear here.'
+              ? 'First checks save a baseline snapshot for each competitor. Run another check later to detect price drops, increases, new items, and removed items.'
               : 'Try clearing the search box or selecting All competitors.'}
           </p>
         </div>
@@ -179,11 +183,20 @@ export function ChangeTimeline({
             </thead>
             <tbody className="divide-y divide-stone-100 text-sm">
               {displayedChanges.map((change) => {
-                const meta = CHANGE_META[change.type];
                 const priceDelta =
                   change.oldPrice !== null && change.newPrice !== null
                     ? change.newPrice - change.oldPrice
                     : null;
+
+                const previousDisplay =
+                  change.type === 'new_item'
+                    ? '—'
+                    : formatPublishedRs(change.oldPrice);
+
+                const currentDisplay =
+                  change.type === 'removed_item'
+                    ? '—'
+                    : formatPublishedRs(change.newPrice);
 
                 return (
                   <tr
@@ -191,34 +204,35 @@ export function ChangeTimeline({
                     className="hover:bg-stone-50/80 transition-colors"
                   >
                     <td className="py-3.5 px-6 whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        {renderTypeIcon(change.type)}
-                        <span className={`text-xs font-semibold ${meta.colorClass}`}>
-                          {meta.label}
-                        </span>
-                      </div>
+                      {renderChangeIndicator(change.type)}
                     </td>
 
                     <td className="py-3.5 px-4 min-w-[220px]">
                       <div className="font-medium text-stone-900">{change.item}</div>
                       <div className="text-xs text-stone-500 mt-0.5 flex flex-wrap items-center gap-x-2">
                         <span>{change.competitor}</span>
-                        {change.dealText ? (
+                        {change.category ? (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="text-stone-600">{change.dealText}</span>
+                            <span>{change.category}</span>
                           </>
                         ) : null}
                       </div>
                     </td>
 
                     <td className="py-3.5 px-4 text-right font-mono tabular-nums text-xs text-stone-500 whitespace-nowrap">
-                      {formatRs(change.oldPrice)}
+                      {previousDisplay}
                     </td>
 
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="font-mono tabular-nums text-sm font-semibold text-stone-900">
-                        {formatRs(change.newPrice)}
+                      <div
+                        className={`font-mono tabular-nums text-sm ${
+                          change.type !== 'removed_item' && change.newPrice === null
+                            ? 'text-xs font-medium text-stone-500'
+                            : 'font-semibold text-stone-900'
+                        }`}
+                      >
+                        {currentDisplay}
                       </div>
                       {priceDelta !== null && priceDelta !== 0 && (
                         <div

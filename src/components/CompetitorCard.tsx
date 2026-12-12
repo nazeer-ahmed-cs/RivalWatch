@@ -1,10 +1,10 @@
 import { AlertTriangle, ExternalLink, ListOrdered, RefreshCw } from 'lucide-react';
-import type { Competitor, DailySnapshot } from '../types';
+import type { CheckSnapshot, Competitor } from '../types';
 import { extractHostname, formatRelativeTime } from '../utils/format';
 
 interface CompetitorCardProps {
   competitor: Competitor;
-  latestSnapshot: DailySnapshot | undefined;
+  latestSnapshot: CheckSnapshot | undefined;
   onInspectMenu: (competitor: Competitor) => void;
   onCheckSingle: (competitorId: string) => void;
   isChecking: boolean;
