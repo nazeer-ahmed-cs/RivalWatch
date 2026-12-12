@@ -1,0 +1,51 @@
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: vercel-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - name: Check VERCEL_TOKEN
+        id: token
+        if: ${{ env.VERCEL_TOKEN == '' }}
+        run: |
+          echo "::warning::VERCEL_TOKEN is not set. Add it in Settings > Secrets and variables > Actions to enable deploys."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        run: npm install --legacy-peer-deps
+
+      - name: Pull Vercel environment
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        run: npx vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        run: npx vercel@latest build --prod --token="$VERCEL_TOKEN"
+
+      - name: Deploy
+        if: ${{ steps.token.outputs.skip != 'true' }}
+        run: npx vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
