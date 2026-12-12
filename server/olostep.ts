@@ -85,7 +85,7 @@ function getOlostepApiKey(): string {
   return key;
 }
 
-function normalizeCurrencyCode(raw: unknown): {
+export function normalizeCurrencyCode(raw: unknown): {
   valid: boolean;
   code: string | null;
 } {
@@ -97,16 +97,17 @@ function normalizeCurrencyCode(raw: unknown): {
   }
   const upper = sanitizePlainText(raw, 16).toUpperCase();
   if (!upper) return { valid: true, code: null };
-  if (upper === 'RS' || upper === 'RS.' || upper === 'PKR' || upper === '₨') {
+  const compact = upper.replace(/\s+/g, '');
+  if (compact === 'RS' || compact === 'RS.' || compact === 'PKR' || compact === '₨') {
     return { valid: true, code: 'PKR' };
   }
-  if (upper === 'USD' || upper === '$' || upper === 'US$') {
+  if (compact === 'USD' || compact === '$' || compact === 'US$') {
     return { valid: true, code: 'USD' };
   }
-  if (upper === 'GBP' || upper === '£') {
+  if (compact === 'GBP' || compact === '£') {
     return { valid: true, code: 'GBP' };
   }
-  if (upper === 'EUR' || upper === '€') {
+  if (compact === 'EUR' || compact === '€') {
     return { valid: true, code: 'EUR' };
   }
   if (/^[A-Z]{3}$/.test(upper)) {
@@ -126,13 +127,13 @@ function inferCurrencyFromKey(key: string): string | null {
 
 function inferCurrencyFromText(text: string): string | null {
   if (/£|\bGBP\b/i.test(text)) return 'GBP';
-  if (/\$|\bUSD\b/i.test(text)) return 'USD';
+  if (/(?:US\s*)?\$|\bUSD\b/i.test(text)) return 'USD';
   if (/€|\bEUR\b/i.test(text)) return 'EUR';
-  if (/\bPKR\b|\bRs\.?\b|₨/i.test(text)) return 'PKR';
+  if (/(?:^|\W)(?:PKR|Rs\.?)(?=\s*\d|\b|$)|₨/i.test(text)) return 'PKR';
   return null;
 }
 
-function parsePriceValue(raw: unknown): {
+export function parsePriceValue(raw: unknown): {
   valid: boolean;
   value: number | null;
   inferredCurrency: string | null;

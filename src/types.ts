@@ -23,6 +23,7 @@ export interface Competitor {
   url: string;
   lastCheckedAt: string | null;
   lastError: string | null;
+  unstableWarning?: string | null;
   changeCount: number;
 }
 
@@ -48,6 +49,7 @@ export interface PriceChange {
   currency: string | null;
   discountPercent: number | null;
   previousDiscountPercent?: number | null;
+  lowConfidence?: boolean;
   date: string; // ISO timestamp
 }
 
@@ -79,9 +81,27 @@ export interface CheckNowResponse {
     ok: boolean;
     productsExtracted: number;
     changesDetected: number;
+    unstable?: boolean;
     error?: string;
   }>;
   digestError?: string;
+}
+
+export type SourceTestVerdict = 'good' | 'partial' | 'no_prices';
+
+export interface SourceTestResult {
+  url: string;
+  productsFound: number;
+  productsWithPrice: number;
+  detectedCurrency: string | null;
+  discountedCount: number;
+  verdict: SourceTestVerdict;
+  samples: Array<{
+    name: string;
+    currentPrice: number | null;
+    currency: string | null;
+    productUrl: string | null;
+  }>;
 }
 
 export interface ExchangeRateInputs {

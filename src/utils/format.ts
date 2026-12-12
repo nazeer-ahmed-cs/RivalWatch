@@ -31,6 +31,9 @@ export function formatCurrencyPrice(
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
+    if (cur === 'PKR' && pkrDisplay?.enabled) {
+      return `Rs. ${formatted}`;
+    }
     return `${cur || 'PKR'} ${formatted}`;
   }
 
@@ -90,6 +93,42 @@ export function extractHostname(rawUrl: string): string {
   } catch {
     return rawUrl;
   }
+}
+
+export function isHomepageUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return cleanPath === '' && !parsed.search;
+  } catch {
+    return false;
+  }
+}
+
+export function getDominantCurrency(
+  products: ReadonlyArray<{ currency: string | null | undefined }>
+): string | null {
+  const counts = new Map<string, number>();
+  for (const product of products) {
+    if (!product.currency) continue;
+    const code = product.currency.trim().toUpperCase();
+    if (!code) continue;
+    counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  let topCode: string | null = null;
+  let topCount = 0;
+  for (const [code, count] of counts.entries()) {
+    if (count > topCount) {
+      topCount = count;
+      topCode = code;
+    }
+  }
+  return topCode;
 }
 
 export function safeHttpsUrl(rawUrl: string | null | undefined): string | null {

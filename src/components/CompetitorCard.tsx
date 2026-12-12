@@ -10,8 +10,13 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { CheckSnapshot, Competitor, CompetitorCheckState } from '../types';
-import { brandCover, brandMonogram } from '../utils/imagery';
-import { extractHostname, formatRelativeTime, safeHttpsUrl } from '../utils/format';
+import { brandAvatarClasses, brandCover, brandMonogram } from '../utils/imagery';
+import {
+  extractHostname,
+  formatRelativeTime,
+  getDominantCurrency,
+  safeHttpsUrl,
+} from '../utils/format';
 import { AnimatedNumber, EASE } from './motion';
 
 interface CompetitorCardProps {
@@ -33,6 +38,8 @@ export function CompetitorCard({
 }: CompetitorCardProps) {
   const productCount = latestSnapshot?.products.length ?? 0;
   const host = extractHostname(competitor.url);
+  const dominantCurrency = getDominantCurrency(latestSnapshot?.products ?? []);
+  const avatarClasses = brandAvatarClasses(competitor.name);
   const isWorking =
     checkState?.status === 'queued' ||
     checkState?.status === 'scraping' ||
@@ -89,13 +96,22 @@ export function CompetitorCard({
 
         <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-3">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/95 text-[11px] font-bold text-[#881337] shadow-sm backdrop-blur">
+            <span
+              className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[11px] font-bold shadow-sm ring-1 ring-white/40 ${avatarClasses}`}
+            >
               {brandMonogram(competitor.name)}
             </span>
             <div className="min-w-0">
-              <h3 className="truncate font-display text-base font-bold leading-tight text-white">
-                {competitor.name}
-              </h3>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h3 className="truncate font-display text-base font-bold leading-tight text-white">
+                  {competitor.name}
+                </h3>
+                {dominantCurrency && (
+                  <span className="shrink-0 rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-white backdrop-blur">
+                    {dominantCurrency}
+                  </span>
+                )}
+              </div>
               {safeHttpsUrl(competitor.url) ? (
                 <a
                   href={safeHttpsUrl(competitor.url)!}
@@ -183,6 +199,16 @@ export function CompetitorCard({
                   : `${discountedCount} of ${productCount} products on sale`}
             </p>
           </div>
+
+          {competitor.unstableWarning && (
+            <div
+              role="status"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <p className="leading-snug">{competitor.unstableWarning}</p>
+            </div>
+          )}
 
           {competitor.lastError && (
             <div

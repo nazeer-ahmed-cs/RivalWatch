@@ -61,6 +61,35 @@ function sameCurrency(a: string | null, b: string | null): boolean {
   return a.trim().toUpperCase() === b.trim().toUpperCase();
 }
 
+export const UNSTABLE_SOURCE_WARNING =
+  'Many products changed at once. This page may rotate items. Use a Sale or category page.';
+
+export function isUnstableCheck(
+  previousSnapshot: CheckSnapshot | undefined,
+  nextSnapshot: CheckSnapshot
+): boolean {
+  if (
+    !previousSnapshot ||
+    previousSnapshot.products.length === 0 ||
+    nextSnapshot.products.length === 0
+  ) {
+    return false;
+  }
+
+  const prevKeys = new Set(previousSnapshot.products.map(getProductMatchKey));
+  const nextKeys = new Set(nextSnapshot.products.map(getProductMatchKey));
+  if (nextKeys.size === 0) return false;
+
+  let newCount = 0;
+  for (const key of nextKeys) {
+    if (!prevKeys.has(key)) {
+      newCount += 1;
+    }
+  }
+
+  return newCount / nextKeys.size > 0.5;
+}
+
 export function diffSnapshots(
   previousSnapshot: CheckSnapshot | undefined,
   nextSnapshot: CheckSnapshot

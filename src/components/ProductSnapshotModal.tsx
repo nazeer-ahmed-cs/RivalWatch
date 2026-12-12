@@ -3,7 +3,7 @@ import { ExternalLink, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { CheckSnapshot, Competitor, PkrDisplayOptions } from '../types';
 import { formatShortDate, safeHttpsUrl } from '../utils/format';
-import { brandCover, brandMonogram } from '../utils/imagery';
+import { brandAvatarClasses, brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
 
 interface ProductSnapshotModalProps {
@@ -63,7 +63,11 @@ export function ProductSnapshotModal({
 
               <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-4">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/95 text-sm font-bold text-[#881337] shadow-sm">
+                  <span
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sm font-bold shadow-sm ring-1 ring-white/40 ${brandAvatarClasses(
+                      competitor.name
+                    )}`}
+                  >
                     {brandMonogram(competitor.name)}
                   </span>
                   <div className="min-w-0">

@@ -83,6 +83,22 @@ export function heroImage(index: number, width = 460, height = 560): string {
   return buildUrl(id, width, height);
 }
 
+const AVATAR_CLASSES = [
+  'bg-[#881337] text-white',
+  'bg-emerald-800 text-white',
+  'bg-indigo-900 text-white',
+  'bg-amber-800 text-white',
+  'bg-teal-800 text-white',
+  'bg-rose-900 text-white',
+  'bg-slate-800 text-white',
+  'bg-purple-900 text-white',
+] as const;
+
+export function brandAvatarClasses(name: string): string {
+  const normalized = name.trim().toLowerCase();
+  return AVATAR_CLASSES[hashString(normalized) % AVATAR_CLASSES.length];
+}
+
 export function brandAccent(name: string): string {
   return ACCENTS[hashString(name) % ACCENTS.length];
 }

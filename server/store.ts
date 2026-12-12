@@ -11,10 +11,18 @@ import type {
 } from '../src/types.ts';
 import { buildDemoWorkspace } from './demoData.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'rivalwatch.json');
+const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_VERSION = 2;
 const BLOB_PATH = 'rivalwatch/workspace.json';
+
+function getDataPaths(): { dataDir: string; dataFile: string } {
+  const override = process.env.RIVALWATCH_DATA_DIR?.trim();
+  const dataDir = override ? path.resolve(override) : DEFAULT_DATA_DIR;
+  return {
+    dataDir,
+    dataFile: path.join(dataDir, 'rivalwatch.json'),
+  };
+}
 
 // Vercel's filesystem is read-only and ephemeral. Prefer a private Blob store,
 // fall back to per-instance memory when no Blob token is configured.
@@ -110,9 +118,9 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
   };
 }
 
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function ensureDataDir(dataDir: string): void {
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
   }
 }
 
@@ -162,19 +170,20 @@ async function readStore(): Promise<PersistedData> {
     return structuredClone(memoryStore);
   }
 
-  ensureDataDir();
-  if (!fs.existsSync(DATA_FILE)) {
+  const { dataDir, dataFile } = getDataPaths();
+  ensureDataDir(dataDir);
+  if (!fs.existsSync(dataFile)) {
     const initial = createInitialStore();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf-8');
+    fs.writeFileSync(dataFile, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
 
   try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf-8');
+    const raw = fs.readFileSync(dataFile, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PersistedData>;
     if (parsed.version !== STORE_VERSION) {
       const resetStore = createInitialStore();
-      fs.writeFileSync(DATA_FILE, JSON.stringify(resetStore, null, 2), 'utf-8');
+      fs.writeFileSync(dataFile, JSON.stringify(resetStore, null, 2), 'utf-8');
       return resetStore;
     }
     return normalizeStore(parsed);
@@ -194,8 +203,9 @@ async function writeStore(data: PersistedData): Promise<void> {
     return;
   }
 
-  ensureDataDir();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  const { dataDir, dataFile } = getDataPaths();
+  ensureDataDir(dataDir);
+  fs.writeFileSync(dataFile, JSON.stringify(data, null, 2), 'utf-8');
 }
 
 function activeFromStore(store: PersistedData): WorkspaceState {
@@ -295,13 +305,16 @@ export function updateWorkspaceSetup(
     const nextCompetitors: Competitor[] = competitorsInput.map((item, idx) => {
       const existing = item.id ? existingById.get(item.id) : undefined;
       const id = existing?.id || `comp-${Date.now()}-${idx}`;
-      const compChanges = target.changes.filter((c) => c.competitorId === id);
+      const compChanges = target.changes.filter(
+        (c) => c.competitorId === id && !c.lowConfidence
+      );
       return {
         id,
         name: item.name.trim(),
         url: item.url.trim(),
         lastCheckedAt: existing?.lastCheckedAt ?? null,
         lastError: existing?.lastError ?? null,
+        unstableWarning: existing?.unstableWarning ?? null,
         changeCount: compChanges.length,
       };
     });
@@ -344,7 +357,9 @@ export function appendCheckResults(
 
     target.competitors = updatedCompetitors.map((comp) => ({
       ...comp,
-      changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,
+      changeCount: target.changes.filter(
+        (c) => c.competitorId === comp.id && !c.lowConfidence
+      ).length,
     }));
 
     if (digest) {
@@ -388,7 +403,9 @@ export function applyCompetitorCheckResult(input: {
 
     target.competitors = target.competitors.map((comp) => ({
       ...comp,
-      changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,
+      changeCount: target.changes.filter(
+        (c) => c.competitorId === comp.id && !c.lowConfidence
+      ).length,
     }));
 
     if (store.demoMode) {
@@ -411,6 +428,24 @@ export function saveDigest(digest: DigestReport): Promise<WorkspaceState> {
     } else {
       store.live = target;
     }
+    await writeStore(store);
+    return activeFromStore(store);
+  });
+}
+
+export function resetLiveData(): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    store.live.snapshots = [];
+    store.live.changes = [];
+    store.live.digest = null;
+    store.live.competitors = store.live.competitors.map((comp) => ({
+      ...comp,
+      lastCheckedAt: null,
+      lastError: null,
+      unstableWarning: null,
+      changeCount: 0,
+    }));
     await writeStore(store);
     return activeFromStore(store);
   });

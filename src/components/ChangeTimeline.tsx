@@ -93,6 +93,7 @@ export function ChangeTimeline({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompetitor, setSelectedCompetitor] = useState('all');
   const [selectedType, setSelectedType] = useState<'all' | ChangeType>('all');
+  const [showLowConfidence, setShowLowConfidence] = useState(false);
 
   const competitorUrlById = useMemo(() => {
     const map = new Map<string, string>();
@@ -102,9 +103,17 @@ export function ChangeTimeline({
     return map;
   }, [competitors]);
 
+  const lowConfidenceCount = useMemo(
+    () => changes.filter((change) => Boolean(change.lowConfidence)).length,
+    [changes]
+  );
+
   const filteredChanges = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return changes.filter((change) => {
+      if (change.lowConfidence && (compact || !showLowConfidence)) {
+        return false;
+      }
       if (selectedCompetitor !== 'all' && change.competitorId !== selectedCompetitor) {
         return false;
       }
@@ -117,7 +126,7 @@ export function ChangeTimeline({
       }
       return true;
     });
-  }, [changes, searchQuery, selectedCompetitor, selectedType]);
+  }, [changes, compact, searchQuery, selectedCompetitor, selectedType, showLowConfidence]);
 
   const displayedChanges = compact ? filteredChanges.slice(0, 10) : filteredChanges;
 
@@ -210,6 +219,18 @@ export function ChangeTimeline({
                 </option>
               ))}
             </select>
+
+            {lowConfidenceCount > 0 && (
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showLowConfidence}
+                  onChange={(e) => setShowLowConfidence(e.target.checked)}
+                  className="rounded border-amber-300 text-[#881337] focus:ring-[#881337]"
+                />
+                <span>Low confidence ({lowConfidenceCount})</span>
+              </label>
+            )}
           </div>
         </div>
       )}
@@ -285,6 +306,11 @@ export function ChangeTimeline({
                         {badge && (
                           <span className="ml-1.5 inline-block rounded bg-[#881337]/10 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#881337]">
                             {badge}
+                          </span>
+                        )}
+                        {change.lowConfidence && (
+                          <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Low confidence
                           </span>
                         )}
                       </td>

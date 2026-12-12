@@ -6,9 +6,15 @@ import type {
   CheckNowResponse,
   CheckSnapshot,
   Competitor,
+  ProductItem,
+  SourceTestResult,
   WorkspaceState,
 } from '../src/types.ts';
-import { diffSnapshots } from './diffEngine.ts';
+import {
+  UNSTABLE_SOURCE_WARNING,
+  diffSnapshots,
+  isUnstableCheck,
+} from './diffEngine.ts';
 import { buildDemoDigestSummary, generateDigestFromChanges } from './gemini.ts';
 import { scrapeProductsWithOlostep, type ScrapeProgressPhase } from './olostep.ts';
 import { IpRateLimiter } from './rateLimit.ts';
@@ -17,6 +23,7 @@ import {
   applyCompetitorCheckResult,
   getActiveWorkspace,
   resetDemoWorkspace,
+  resetLiveData,
   saveDigest,
   setDemoMode,
   tryConsumeDailyLiveScrapes,
@@ -124,6 +131,65 @@ function writeScrapeEvent(
   } catch {
     // The client may have disconnected; the scrape results are still persisted.
   }
+}
+
+function buildSourceTestResult(url: string, products: ProductItem[]): SourceTestResult {
+  const productsFound = products.length;
+  const productsWithPrice = products.filter(
+    (p) => p.currentPrice !== null && Number.isFinite(p.currentPrice)
+  ).length;
+
+  const currencyCounts = new Map<string, number>();
+  let discountedCount = 0;
+  for (const product of products) {
+    if (product.currency) {
+      const code = product.currency.trim().toUpperCase();
+      if (code) {
+        currencyCounts.set(code, (currencyCounts.get(code) ?? 0) + 1);
+      }
+    }
+    const isDiscounted =
+      (product.discountPercent !== null && product.discountPercent > 0) ||
+      (product.originalPrice !== null &&
+        product.currentPrice !== null &&
+        product.originalPrice > product.currentPrice);
+    if (isDiscounted) {
+      discountedCount += 1;
+    }
+  }
+
+  let detectedCurrency: string | null = null;
+  let topCount = 0;
+  for (const [code, count] of currencyCounts.entries()) {
+    if (count > topCount) {
+      topCount = count;
+      detectedCurrency = code;
+    }
+  }
+
+  const verdict: SourceTestResult['verdict'] =
+    productsWithPrice === 0
+      ? 'no_prices'
+      : productsWithPrice >= 8
+        ? 'good'
+        : 'partial';
+
+  const samples = products.slice(0, 3).map((p) => ({
+    name: p.name,
+    currentPrice: p.currentPrice,
+    currency: p.currency,
+    productUrl: p.productUrl,
+  }));
+
+  return {
+    url,
+    productsFound,
+    productsWithPrice,
+    detectedCurrency,
+    discountedCount,
+    verdict,
+    samples,
+  };
 }
 
 function getClientIp(req: Request): string {
@@ -259,8 +325,22 @@ const SetupSchema = z
 const ScrapeSchema = z
   .object({
     competitorId: z.string().trim().min(1).max(100).optional(),
+    mode: z.enum(['check', 'test']).optional(),
+    url: z
+      .string()
+      .transform((v) => stripControlChars(v).trim())
+      .refine((v) => v.length >= 1, 'URL cannot be empty.')
+      .refine((v) => v.length < 300, 'Competitor URL must be under 300 characters.')
+      .optional(),
+    name: z
+      .string()
+      .refine((v) => !/[\x00-\x1F\x7F]/.test(v), 'Competitor name contains invalid characters.')
+      .transform((v) => sanitizePlainText(v, 60))
+      .optional(),
   })
   .strict();
+
+const ResetLiveSchema = z.object({}).strict();
 
 const DigestSchema = z.object({}).strict();
 
@@ -357,6 +437,91 @@ app.post(
 
     const workspace = await getActiveWorkspace();
     const targetCompetitorId = parsed.data.competitorId ?? null;
+    const isTestMode = parsed.data.mode === 'test';
+
+    if (isTestMode) {
+      if (workspace.isDemo) {
+        const demoComp = targetCompetitorId
+          ? workspace.competitors.find((c) => c.id === targetCompetitorId)
+          : undefined;
+        if (!demoComp) {
+          res.status(400).json({
+            error: 'Switch out of Demo Mode to test a live storefront URL.',
+          });
+          return;
+        }
+        const latestSnap = workspace.snapshots
+          .filter((s) => s.competitorId === demoComp.id)
+          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+        res.locals.logCompetitor = `demo-test:${sanitizePlainText(demoComp.name, 60)}`;
+        res.json({
+          testResult: buildSourceTestResult(demoComp.url, latestSnap?.products ?? []),
+        });
+        return;
+      }
+
+      const configuredPasscode = getConfiguredPasscode();
+      if (configuredPasscode) {
+        const provided = extractPasscodeFromRequest(req);
+        if (!isValidAdminPasscode(provided, configuredPasscode)) {
+          res.status(401).json({
+            error: 'Passcode required for live source tests.',
+            passcodeRequired: true,
+          });
+          return;
+        }
+      }
+
+      const clientIp = getClientIp(req);
+      const rateResult = scrapeIpLimiter.consume(clientIp);
+      if (!rateResult.allowed) {
+        res.setHeader('Retry-After', String(rateResult.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Too many live checks from your connection. Please wait a few minutes or switch to Demo Mode.',
+        });
+        return;
+      }
+
+      const savedComp = targetCompetitorId
+        ? workspace.competitors.find((c) => c.id === targetCompetitorId)
+        : undefined;
+      const rawUrl = parsed.data.url ?? savedComp?.url;
+      if (!rawUrl) {
+        res.status(400).json({ error: 'Enter a valid https:// URL to test.' });
+        return;
+      }
+
+      const urlCheck = validatePublicHttpsUrl(rawUrl);
+      if (!urlCheck.valid) {
+        res.status(400).json({ error: urlCheck.error });
+        return;
+      }
+
+      res.locals.logCompetitor = `test:${sanitizePlainText(
+        parsed.data.name || savedComp?.name || 'source',
+        60
+      )}`;
+
+      const maxDailyScrapes = getMaxDailyScrapes();
+      const dailyCap = await tryConsumeDailyLiveScrapes(1, maxDailyScrapes);
+      if (!dailyCap.allowed) {
+        res.status(429).json({
+          error: `Daily live scrape limit reached (${dailyCap.limit} per day). Try again tomorrow or switch to Demo Mode.`,
+        });
+        return;
+      }
+
+      try {
+        const { products } = await scrapeProductsWithOlostep(urlCheck.url);
+        res.json({
+          testResult: buildSourceTestResult(urlCheck.url, products),
+        });
+      } catch (err) {
+        res.status(502).json({ error: toSafeScrapeError(err) });
+      }
+      return;
+    }
 
     if (workspace.competitors.length === 0) {
       res.status(400).json({
@@ -507,7 +672,11 @@ app.post(
             .filter((s) => s.competitorId === comp.id)
             .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
 
-          const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+          const unstable = isUnstableCheck(previousSnapshot, nextSnapshot);
+          const rawChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+          const detectedChanges = unstable
+            ? rawChanges.map((c) => ({ ...c, lowConfidence: true }))
+            : rawChanges;
 
           let saved = false;
           try {
@@ -516,6 +685,7 @@ app.post(
                 ...comp,
                 lastCheckedAt: checkTimestamp,
                 lastError: null,
+                unstableWarning: unstable ? UNSTABLE_SOURCE_WARNING : null,
               },
               snapshot: nextSnapshot,
               changes: detectedChanges,
@@ -533,7 +703,8 @@ app.post(
             competitorName: comp.name,
             ok: true,
             productsExtracted: nextSnapshot.products.length,
-            changesDetected: detectedChanges.length,
+            changesDetected: unstable ? 0 : detectedChanges.length,
+            unstable,
           };
           resultsById.set(comp.id, result);
           writeScrapeEvent(res, {
@@ -615,10 +786,11 @@ app.post(
     }
 
     const workspace = await getActiveWorkspace();
-    const latestDate = workspace.changes[0]?.date.slice(0, 10);
+    const highConfidenceChanges = workspace.changes.filter((c) => !c.lowConfidence);
+    const latestDate = highConfidenceChanges[0]?.date.slice(0, 10);
     const relevantChanges = latestDate
-      ? workspace.changes.filter((c) => c.date.slice(0, 10) === latestDate)
-      : workspace.changes;
+      ? highConfidenceChanges.filter((c) => c.date.slice(0, 10) === latestDate)
+      : highConfidenceChanges;
 
     if (workspace.isDemo) {
       res.locals.logCompetitor = 'demo-workspace';
@@ -671,6 +843,45 @@ app.post(
           : 'Failed to generate digest.';
       res.status(502).json({ error: message });
     }
+  })
+);
+
+app.all('/api/reset-live', rejectNonMethod('POST'));
+app.post(
+  '/api/reset-live',
+  asyncRoute(async (req, res) => {
+    const parsed = ResetLiveSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid reset request.' });
+      return;
+    }
+
+    const configuredPasscode = getConfiguredPasscode();
+    if (configuredPasscode) {
+      const provided = extractPasscodeFromRequest(req);
+      if (!isValidAdminPasscode(provided, configuredPasscode)) {
+        res.status(401).json({
+          error: 'Passcode required to reset live data.',
+          passcodeRequired: true,
+        });
+        return;
+      }
+    }
+
+    const clientIp = getClientIp(req);
+    const rateResult = scrapeIpLimiter.consume(clientIp);
+    if (!rateResult.allowed) {
+      res.setHeader('Retry-After', String(rateResult.retryAfterSeconds));
+      res.status(429).json({
+        error:
+          'Too many live checks from your connection. Please wait a few minutes or switch to Demo Mode.',
+      });
+      return;
+    }
+
+    res.locals.logCompetitor = 'reset-live';
+    const updated = await resetLiveData();
+    res.json({ workspace: withWorkspaceMeta(updated) });
   })
 );
 

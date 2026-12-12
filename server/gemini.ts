@@ -103,7 +103,8 @@ export function buildDemoDigestSummary(
   profile: BrandProfile,
   changes: PriceChange[]
 ): string {
-  if (changes.length === 0) {
+  const highConfidenceChanges = changes.filter((c) => !c.lowConfidence);
+  if (highConfidenceChanges.length === 0) {
     return 'No new arrivals, price shifts, or discount changes were detected across your tracked fashion brands in the latest check.';
   }
 
@@ -115,7 +116,7 @@ export function buildDemoDigestSummary(
     new_discount: 0,
     discount_change: 0,
   };
-  for (const c of changes) counts[c.type]++;
+  for (const c of highConfidenceChanges) counts[c.type]++;
 
   const parts: string[] = [];
   if (counts.price_drop) {
@@ -138,11 +139,13 @@ export function buildDemoDigestSummary(
   }
 
   const brand = sanitizePlainText(profile.name || 'Your brand', 60) || 'Your brand';
-  const competitors = Array.from(new Set(changes.map((c) => sanitizePlainText(c.competitor, 60))));
+  const competitors = Array.from(
+    new Set(highConfidenceChanges.map((c) => sanitizePlainText(c.competitor, 60)))
+  );
   const compLabel =
     competitors.length === 1 ? competitors[0] : `${competitors.length} competitors`;
 
-  const notable = [...changes]
+  const notable = [...highConfidenceChanges]
     .sort((a, b) => {
       const score = (c: PriceChange) => {
         if (
@@ -164,7 +167,7 @@ export function buildDemoDigestSummary(
 
   const lead = `${brand} watch: ${parts.join(', ')} across ${compLabel}.`;
   const detail = `${notable.map(describeChange).join('. ')}.`;
-  const action = actionFor(changes);
+  const action = actionFor(highConfidenceChanges);
 
   return enforceWordCap(`${lead} ${detail} ${action}`);
 }
@@ -173,18 +176,19 @@ export async function generateDigestFromChanges(
   profile: BrandProfile,
   changes: PriceChange[]
 ): Promise<string> {
-  if (changes.length === 0) {
+  const highConfidenceChanges = changes.filter((c) => !c.lowConfidence);
+  if (highConfidenceChanges.length === 0) {
     return 'No new arrivals, price shifts, or discount changes were detected across your tracked fashion brands in the latest check.';
   }
 
   const client = getGeminiClient();
   if (!client) {
-    return buildDemoDigestSummary(profile, changes);
+    return buildDemoDigestSummary(profile, highConfidenceChanges);
   }
 
   const payload = {
     ownerBrand: sanitizePlainText(profile.name || 'Your brand', 60) || 'Your brand',
-    changes: changes.slice(0, MAX_CHANGES_FOR_DIGEST).map((c) => ({
+    changes: highConfidenceChanges.slice(0, MAX_CHANGES_FOR_DIGEST).map((c) => ({
       competitor: sanitizePlainText(c.competitor, 60),
       product: sanitizePlainText(c.product, MAX_PRODUCT_NAME_LENGTH),
       category: sanitizePlainText(c.category || 'Apparel', 60),

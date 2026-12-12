@@ -14,6 +14,7 @@ import type {
   CompetitorCheckState,
   ExchangeRateInputs,
   PkrDisplayOptions,
+  SourceTestResult,
   WorkspaceState,
 } from './types';
 import { PKR_ESTIMATE_FOOTNOTE, parseExchangeRate } from './utils/format';
@@ -41,7 +42,14 @@ function loadStoredExchangeRates(): ExchangeRateInputs {
 
 type PendingLiveAction =
   | { type: 'scrape'; competitorId?: string }
-  | { type: 'digest' };
+  | { type: 'digest' }
+  | { type: 'reset-live' }
+  | {
+      type: 'test';
+      input: { id?: string; name: string; url: string };
+      resolve: (value: SourceTestResult | null) => void;
+      reject: (err: Error) => void;
+    };
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
@@ -233,6 +241,103 @@ export default function App() {
       throw new Error('Could not locate competitor to check.');
     }
     await handleCheckNow(target.id);
+  }
+
+  async function handleTestSource(
+    input: { id?: string; name: string; url: string },
+    passcodeOverride?: string
+  ): Promise<SourceTestResult | null> {
+    const activePasscode = passcodeOverride ?? adminPasscode;
+    if (workspace && !workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
+      return new Promise<SourceTestResult | null>((resolve, reject) => {
+        promptForPasscode({ type: 'test', input, resolve, reject });
+      });
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (workspace && !workspace.isDemo && activePasscode) {
+      headers['X-Admin-Passcode'] = activePasscode;
+    }
+
+    const res = await fetch('/api/scrape', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        mode: 'test',
+        competitorId: input.id,
+        url: input.url,
+        name: input.name,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      testResult?: SourceTestResult;
+      error?: string;
+      passcodeRequired?: boolean;
+    };
+
+    if (res.status === 401 && data.passcodeRequired && workspace && !workspace.isDemo) {
+      setAdminPasscode('');
+      return new Promise<SourceTestResult | null>((resolve, reject) => {
+        promptForPasscode(
+          { type: 'test', input, resolve, reject },
+          activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+        );
+      });
+    }
+
+    if (!res.ok || !data.testResult) {
+      throw new Error(data.error || 'Source test failed.');
+    }
+
+    return data.testResult;
+  }
+
+  async function handleResetLiveData(passcodeOverride?: string): Promise<boolean> {
+    const activePasscode = passcodeOverride ?? adminPasscode;
+    if (workspace && workspace.adminPasscodeRequired && !activePasscode) {
+      promptForPasscode({ type: 'reset-live' });
+      return false;
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (activePasscode) {
+      headers['X-Admin-Passcode'] = activePasscode;
+    }
+
+    const res = await fetch('/api/reset-live', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      workspace?: WorkspaceState;
+      error?: string;
+      passcodeRequired?: boolean;
+    };
+
+    if (res.status === 401 && data.passcodeRequired) {
+      setAdminPasscode('');
+      promptForPasscode(
+        { type: 'reset-live' },
+        activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+      );
+      return false;
+    }
+
+    if (!res.ok || !data.workspace) {
+      throw new Error(data.error || 'Could not reset live data.');
+    }
+
+    setWorkspace(data.workspace);
+    setDigestError(null);
+    setCheckStates({});
+    setBannerMessage({
+      type: 'info',
+      text: 'Live snapshots and changes cleared. Demo Mode data was not touched.',
+    });
+    return true;
   }
 
   function promptForPasscode(action: PendingLiveAction, errorMsg?: string) {
@@ -583,6 +688,15 @@ export default function App() {
       await handleCheckNow(pending.competitorId, cleaned);
     } else if (pending?.type === 'digest') {
       await handleRefreshDigest(cleaned);
+    } else if (pending?.type === 'reset-live') {
+      await handleResetLiveData(cleaned);
+    } else if (pending?.type === 'test') {
+      try {
+        const result = await handleTestSource(pending.input, cleaned);
+        pending.resolve(result);
+      } catch (err) {
+        pending.reject(err instanceof Error ? err : new Error('Source test failed.'));
+      }
     }
   }
 
@@ -777,6 +891,8 @@ export default function App() {
               await handleSaveSetup(p, c);
             }}
             onCheckSingleAfterSave={handleCheckSingleAfterSave}
+            onTestSource={handleTestSource}
+            onResetLiveData={handleResetLiveData}
             onAfterSaveNavigate={() => setActiveTab('dashboard')}
           />
         ) : activeTab === 'timeline' ? (
@@ -896,6 +1012,9 @@ export default function App() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-sm"
           onClick={() => {
             setPasscodeModalOpen(false);
+            if (pendingActionRef.current?.type === 'test') {
+              pendingActionRef.current.resolve(null);
+            }
             pendingActionRef.current = null;
           }}
         >
@@ -944,6 +1063,9 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPasscodeModalOpen(false);
+                  if (pendingActionRef.current?.type === 'test') {
+                    pendingActionRef.current.resolve(null);
+                  }
                   pendingActionRef.current = null;
                 }}
                 className="rounded-lg px-3.5 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 cursor-pointer"

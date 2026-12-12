@@ -1,10 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ExternalLink,
+  FlaskConical,
   Plus,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Store,
   Trash2,
@@ -16,17 +19,43 @@ import type {
   Competitor,
   ExchangeRateInputs,
   PkrDisplayOptions,
+  SourceTestResult,
 } from '../types';
-import { formatRelativeTime } from '../utils/format';
-import { brandCover, brandMonogram } from '../utils/imagery';
+import {
+  formatCurrencyPrice,
+  formatRelativeTime,
+  getDisplayUrl,
+  isHomepageUrl,
+} from '../utils/format';
+import { brandAvatarClasses, brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
 import { EASE } from './motion';
+
+interface BrandPreset {
+  name: string;
+  domain: string;
+}
+
+const PAKISTANI_BRAND_PRESETS: readonly BrandPreset[] = [
+  { name: 'Gul Ahmed', domain: 'gulahmedshop.com' },
+  { name: 'Alkaram Studio', domain: 'alkaramstudio.com' },
+  { name: 'Sapphire', domain: 'sapphireonline.pk' },
+  { name: 'Nishat Linen', domain: 'nishatlinen.com' },
+  { name: 'Outfitters', domain: 'outfitters.com.pk' },
+  { name: 'Limelight', domain: 'limelight.pk' },
+  { name: 'Junaid Jamshed', domain: 'junaidjamshed.com' },
+  { name: 'Maria B', domain: 'mariab.pk' },
+  { name: 'Zellbury', domain: 'zellbury.com' },
+  { name: 'Khaadi', domain: 'pk.khaadi.com' },
+  { name: 'Bareeze', domain: 'www.bareeze.com' },
+];
 
 interface EditableCompetitor {
   id?: string;
   uid: string;
   name: string;
   url: string;
+  presetDomain?: string;
 }
 
 let rowUid = 0;
@@ -53,6 +82,12 @@ interface SetupViewProps {
     competitors: Array<{ id?: string; name: string; url: string }>,
     competitorIndex: number
   ) => Promise<void>;
+  onTestSource: (input: {
+    id?: string;
+    name: string;
+    url: string;
+  }) => Promise<SourceTestResult | null>;
+  onResetLiveData: () => Promise<boolean>;
   onAfterSaveNavigate: () => void;
 }
 
@@ -82,6 +117,8 @@ export function SetupView({
   pkrDisplay,
   onSaveSetup,
   onCheckSingleAfterSave,
+  onTestSource,
+  onResetLiveData,
   onAfterSaveNavigate,
 }: SetupViewProps) {
   const [brandName, setBrandName] = useState(profile.name);
@@ -89,9 +126,26 @@ export function SetupView({
 
   const [saveLoading, setSaveLoading] = useState(false);
   const [checkingRowIndex, setCheckingRowIndex] = useState<number | null>(null);
+  const [testingRowUid, setTestingRowUid] = useState<string | null>(null);
+  const [testResultsByUid, setTestResultsByUid] = useState<Record<string, SourceTestResult>>({});
+  const [testErrorByUid, setTestErrorByUid] = useState<Record<string, string>>({});
+  const [pendingFocusUid, setPendingFocusUid] = useState<string | null>(null);
+  const [confirmResetLive, setConfirmResetLive] = useState(false);
+  const [resetLiveLoading, setResetLiveLoading] = useState(false);
   const [selectedPreviewCompId, setSelectedPreviewCompId] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+
+  const urlInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  useEffect(() => {
+    if (!pendingFocusUid) return;
+    const input = urlInputRefs.current[pendingFocusUid];
+    if (input) {
+      input.focus();
+      setPendingFocusUid(null);
+    }
+  }, [pendingFocusUid, rows]);
 
   const competitorsSignature = competitors
     .map((c) => `${c.id}:${c.name}:${c.url}`)
@@ -125,12 +179,67 @@ export function SetupView({
 
   const filledRowsCount = rows.filter((r) => r.name.trim() || r.url.trim()).length;
 
+  const isWatchlistFull = rows.length >= 5;
+
   const handleAddRow = () => {
     if (rows.length >= 5) return;
-    setRows((prev) => [...prev, { uid: nextUid(), name: '', url: '' }]);
+    const uid = nextUid();
+    setRows((prev) => [...prev, { uid, name: '', url: '' }]);
+    setPendingFocusUid(uid);
+  };
+
+  const handleQuickAddPreset = (brandNameValue: string) => {
+    const preset = PAKISTANI_BRAND_PRESETS.find((b) => b.name === brandNameValue);
+    if (!preset) return;
+
+    setSaveError(null);
+    setSaveSuccess(null);
+
+    const hasSingleBlankRow =
+      rows.length === 1 && !rows[0].name.trim() && !rows[0].url.trim();
+
+    if (hasSingleBlankRow) {
+      const targetUid = rows[0].uid;
+      setRows([
+        {
+          uid: targetUid,
+          name: preset.name,
+          url: '',
+          presetDomain: preset.domain,
+        },
+      ]);
+      setPendingFocusUid(targetUid);
+      return;
+    }
+
+    if (rows.length >= 5) return;
+    const newUid = nextUid();
+    setRows((prev) => [
+      ...prev,
+      {
+        uid: newUid,
+        name: preset.name,
+        url: '',
+        presetDomain: preset.domain,
+      },
+    ]);
+    setPendingFocusUid(newUid);
   };
 
   const handleRemoveRow = (index: number) => {
+    const targetUid = rows[index]?.uid;
+    if (targetUid) {
+      setTestResultsByUid((prev) => {
+        const next = { ...prev };
+        delete next[targetUid];
+        return next;
+      });
+      setTestErrorByUid((prev) => {
+        const next = { ...prev };
+        delete next[targetUid];
+        return next;
+      });
+    }
     setRows((prev) => {
       const next = prev.filter((_, idx) => idx !== index);
       return next.length > 0 ? next : [{ uid: nextUid(), name: '', url: '' }];
@@ -138,9 +247,83 @@ export function SetupView({
   };
 
   const handleUpdateRow = (index: number, field: 'name' | 'url', value: string) => {
+    const targetUid = rows[index]?.uid;
+    if (field === 'url' && targetUid) {
+      setTestErrorByUid((prev) => {
+        if (!prev[targetUid]) return prev;
+        const next = { ...prev };
+        delete next[targetUid];
+        return next;
+      });
+    }
     setRows((prev) =>
       prev.map((row, idx) => (idx === index ? { ...row, [field]: value } : row))
     );
+  };
+
+  const handleTestRow = async (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+
+    const trimmedUrl = row.url.trim();
+    if (!trimmedUrl) {
+      setTestErrorByUid((prev) => ({
+        ...prev,
+        [row.uid]: 'Enter a Sale or category page URL before testing.',
+      }));
+      return;
+    }
+    if (!trimmedUrl.toLowerCase().startsWith('https://')) {
+      setTestErrorByUid((prev) => ({
+        ...prev,
+        [row.uid]: 'Competitor URLs must start with https://',
+      }));
+      return;
+    }
+
+    setTestingRowUid(row.uid);
+    setTestErrorByUid((prev) => {
+      const next = { ...prev };
+      delete next[row.uid];
+      return next;
+    });
+
+    try {
+      const result = await onTestSource({
+        id: row.id,
+        name: row.name.trim() || 'Competitor',
+        url: trimmedUrl,
+      });
+      if (result) {
+        setTestResultsByUid((prev) => ({ ...prev, [row.uid]: result }));
+      }
+    } catch (err) {
+      setTestErrorByUid((prev) => ({
+        ...prev,
+        [row.uid]: err instanceof Error ? err.message : 'Source test failed.',
+      }));
+    } finally {
+      setTestingRowUid(null);
+    }
+  };
+
+  const handleConfirmResetLiveData = async () => {
+    setSaveError(null);
+    setSaveSuccess(null);
+    setResetLiveLoading(true);
+    try {
+      const ok = await onResetLiveData();
+      if (ok) {
+        setConfirmResetLive(false);
+        setTestResultsByUid({});
+        setTestErrorByUid({});
+        setSaveSuccess('Live snapshots and changes cleared. Demo Mode data was not touched.');
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not reset live data.');
+    } finally {
+      setResetLiveLoading(false);
+    }
   };
 
   const handleCheckRow = async (index: number) => {
@@ -307,25 +490,51 @@ export function SetupView({
         </div>
 
         <div className="mt-6 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h3 className="text-sm font-semibold text-stone-900">
                 Competitor sale / new-arrivals pages
               </h3>
               <p className="text-xs text-stone-500 tabular-nums">
-                {filledRowsCount} of 5 competitor URLs configured
+                {isWatchlistFull
+                  ? '5 of 5 used'
+                  : `${filledRowsCount} of 5 competitor URLs configured`}
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleAddRow}
-              disabled={rows.length >= 5}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add competitor</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="quick-add-brand" className="sr-only">
+                  Quick add Pakistani fashion brand
+                </label>
+                <select
+                  id="quick-add-brand"
+                  value=""
+                  disabled={isWatchlistFull}
+                  onChange={(e) => handleQuickAddPreset(e.target.value)}
+                  className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                >
+                  <option value="">
+                    {isWatchlistFull ? 'Quick add (5 of 5 used)' : 'Quick add…'}
+                  </option>
+                  {PAKISTANI_BRAND_PRESETS.map((preset) => (
+                    <option key={preset.name} value={preset.name}>
+                      {preset.name} ({preset.domain})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddRow}
+                disabled={isWatchlistFull}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add competitor</span>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -333,6 +542,29 @@ export function SetupView({
               {rows.map((row, index) => {
                 const savedComp = row.id ? competitors.find((c) => c.id === row.id) : undefined;
                 const isRowChecking = checkingRowIndex === index || isChecking;
+                const isRowTesting = testingRowUid === row.uid;
+                const showPresetHint = Boolean(row.presetDomain && !row.url.trim());
+                const showHomepageWarning = isHomepageUrl(row.url);
+                const testResult = testResultsByUid[row.uid];
+                const testError = testErrorByUid[row.uid];
+
+                const verdictBadge =
+                  testResult?.verdict === 'good'
+                    ? {
+                        label: 'Good source',
+                        classes: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+                      }
+                    : testResult?.verdict === 'partial'
+                      ? {
+                          label: 'Partial',
+                          classes: 'border-amber-200 bg-amber-50 text-amber-800',
+                        }
+                      : testResult
+                        ? {
+                            label: 'No prices found',
+                            classes: 'border-red-200 bg-red-50 text-red-800',
+                          }
+                        : null;
 
                 return (
                   <motion.div
@@ -359,11 +591,18 @@ export function SetupView({
                           className="rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25 sm:w-44"
                         />
                         <input
+                          ref={(el) => {
+                            urlInputRefs.current[row.uid] = el;
+                          }}
                           type="url"
                           maxLength={299}
                           value={row.url}
                           onChange={(e) => handleUpdateRow(index, 'url', e.target.value)}
-                          placeholder="https://www.bareeze.com/sale"
+                          placeholder={
+                            row.presetDomain
+                              ? `Paste ${row.presetDomain} Sale or category URL`
+                              : 'https://www.bareeze.com/sale'
+                          }
                           aria-label={`Competitor ${index + 1} sale or new-arrivals URL`}
                           className="flex-1 rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
                         />
@@ -371,8 +610,20 @@ export function SetupView({
                         <div className="flex shrink-0 items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            onClick={() => handleTestRow(index)}
+                            disabled={isRowTesting || isRowChecking}
+                            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-stone-200 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 transition-colors hover:border-[#881337]/40 hover:text-[#881337] disabled:opacity-50 cursor-pointer"
+                          >
+                            <FlaskConical
+                              className={`h-3.5 w-3.5 ${isRowTesting ? 'animate-pulse' : ''}`}
+                            />
+                            <span>{isRowTesting ? 'Testing…' : 'Test source'}</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => handleCheckRow(index)}
-                            disabled={isRowChecking}
+                            disabled={isRowChecking || isRowTesting}
                             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-gradient-to-br from-[#881337] to-[#6d0e2b] px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-50 cursor-pointer"
                           >
                             <RefreshCw
@@ -393,6 +644,107 @@ export function SetupView({
                           </button>
                         </div>
                       </div>
+
+                      {showPresetHint && (
+                        <p className="text-xs text-stone-600 pl-9">
+                          Paste this brand&apos;s Sale or category page URL (not the homepage)
+                          {row.presetDomain ? ` — ${row.presetDomain}` : ''}.
+                        </p>
+                      )}
+
+                      {showHomepageWarning && (
+                        <div
+                          role="status"
+                          className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>
+                            Homepages rotate products and can create fake &apos;new arrivals&apos;.
+                            Use a Sale or category page.
+                          </span>
+                        </div>
+                      )}
+
+                      {testError && (
+                        <div
+                          role="alert"
+                          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                        >
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                          <span>{testError}</span>
+                        </div>
+                      )}
+
+                      {testResult && verdictBadge && (
+                        <div className="rounded-lg border border-stone-200 bg-white p-3 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${verdictBadge.classes}`}
+                              >
+                                {verdictBadge.label}
+                              </span>
+
+                              {testResult.detectedCurrency && (
+                                <span className="inline-flex items-center rounded bg-stone-100 px-2 py-0.5 font-mono text-[11px] font-bold text-stone-800">
+                                  {testResult.detectedCurrency}
+                                </span>
+                              )}
+
+                              {testResult.detectedCurrency === 'PKR' && (
+                                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                  Rs prices
+                                </span>
+                              )}
+                            </div>
+
+                            <span className="text-xs text-stone-500 tabular-nums">
+                              {testResult.productsFound} found · {testResult.productsWithPrice} with
+                              price · {testResult.discountedCount} discounted
+                            </span>
+                          </div>
+
+                          {testResult.samples.length > 0 && (
+                            <ul className="divide-y divide-stone-100 text-xs">
+                              {testResult.samples.map((sample, sIdx) => {
+                                const sampleHref = getDisplayUrl(row.url, sample.productUrl);
+                                const priceLabel = formatCurrencyPrice(
+                                  sample.currentPrice,
+                                  sample.currency,
+                                  pkrDisplay
+                                );
+                                return (
+                                  <li
+                                    key={`${sample.name}-${sIdx}`}
+                                    className="flex items-center justify-between gap-3 py-1.5"
+                                  >
+                                    <div className="min-w-0 truncate">
+                                      {sampleHref ? (
+                                        <a
+                                          href={sampleHref}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 font-medium text-stone-800 hover:text-[#881337]"
+                                        >
+                                          <span className="truncate">{sample.name}</span>
+                                          <ExternalLink className="h-3 w-3 shrink-0 text-stone-400" />
+                                        </a>
+                                      ) : (
+                                        <span className="font-medium text-stone-800">
+                                          {sample.name}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="shrink-0 font-mono text-stone-600 tabular-nums">
+                                      {priceLabel}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      )}
 
                       {savedComp?.lastError && (
                         <div
@@ -503,12 +855,54 @@ export function SetupView({
           )}
         </AnimatePresence>
 
+        {confirmResetLive && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm live data reset"
+            className="mt-5 flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span>
+              Clear all live snapshots and changes? Demo Mode data will not be touched.
+            </span>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmResetLive(false)}
+                disabled={resetLiveLoading}
+                className="rounded-md px-3 py-1.5 font-medium text-stone-700 hover:bg-amber-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResetLiveData}
+                disabled={resetLiveLoading}
+                className="rounded-md bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50 cursor-pointer"
+              >
+                {resetLiveLoading ? 'Resetting…' : 'Confirm reset'}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
-          <span className="text-xs text-stone-500">
-            {isDemo
-              ? 'Editing DEMO DATA watchlist (live workspace remains separate).'
-              : 'Saved locally on the server.'}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-stone-500">
+              {isDemo
+                ? 'Editing DEMO DATA watchlist (live workspace remains separate).'
+                : 'Saved locally on the server.'}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setConfirmResetLive(true)}
+              disabled={resetLiveLoading || saveLoading}
+              className="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:border-red-300 hover:text-red-700 disabled:opacity-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset live data</span>
+            </button>
+          </div>
 
           <motion.button
             type="submit"
@@ -532,12 +926,12 @@ export function SetupView({
         <div className="flex flex-col justify-between gap-3 border-b border-stone-200/80 px-6 py-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3">
             {activePreviewComp ? (
-              <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg ring-1 ring-stone-200">
-                <img
-                  src={brandCover(activePreviewComp.name, 160, 160)}
-                  alt=""
-                  className="h-full w-full object-cover"
-                />
+              <span
+                className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg text-xs font-bold shadow-sm ${brandAvatarClasses(
+                  activePreviewComp.name
+                )}`}
+              >
+                {brandMonogram(activePreviewComp.name)}
               </span>
             ) : (
               <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#c6a15b]/15 text-[#a8843f]">
