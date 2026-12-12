@@ -1,15 +1,21 @@
 import { ExternalLink, ImageOff } from 'lucide-react';
 import { motion } from 'motion/react';
-import type { ProductItem } from '../types';
-import { displayUrl, formatCurrencyPrice, safeHttpsUrl } from '../utils/format';
+import type { PkrDisplayOptions, ProductItem } from '../types';
+import {
+  PKR_ESTIMATE_FOOTNOTE,
+  displayUrl,
+  formatCurrencyPrice,
+  safeHttpsUrl,
+} from '../utils/format';
 import { productImage } from '../utils/imagery';
 
 interface ProductsTableProps {
   products: ProductItem[];
   competitorUrl?: string | null;
+  pkrDisplay?: PkrDisplayOptions;
 }
 
-export function ProductsTable({ products, competitorUrl }: ProductsTableProps) {
+export function ProductsTable({ products, competitorUrl, pkrDisplay }: ProductsTableProps) {
   if (products.length === 0) {
     return (
       <div className="flex flex-col items-center px-6 py-12 text-center">
@@ -39,7 +45,11 @@ export function ProductsTable({ products, competitorUrl }: ProductsTableProps) {
           </thead>
           <tbody className="divide-y divide-stone-100 text-sm">
             {products.map((product, idx) => {
-              const currentFormatted = formatCurrencyPrice(product.currentPrice, product.currency);
+              const currentFormatted = formatCurrencyPrice(
+                product.currentPrice,
+                product.currency,
+                pkrDisplay
+              );
               const hasOriginal =
                 product.originalPrice !== null && product.originalPrice !== undefined;
               const safeProductHref = displayUrl(competitorUrl, product.productUrl);
@@ -110,7 +120,7 @@ export function ProductsTable({ products, competitorUrl }: ProductsTableProps) {
                   <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-stone-500 tabular-nums">
                     {hasOriginal ? (
                       <span className="line-through">
-                        {formatCurrencyPrice(product.originalPrice, product.currency)}
+                        {formatCurrencyPrice(product.originalPrice, product.currency, pkrDisplay)}
                       </span>
                     ) : (
                       '—'
@@ -133,10 +143,13 @@ export function ProductsTable({ products, competitorUrl }: ProductsTableProps) {
         </table>
       </div>
 
-      <p className="border-t border-stone-200 bg-stone-50/70 px-6 py-3 text-xs text-stone-500">
-        Sample note: Each scrape captures the top rendered products on the page (typically ~16 items)
-        in the storefront&apos;s displayed currency.
-      </p>
+      <div className="space-y-1 border-t border-stone-200 bg-stone-50/70 px-6 py-3 text-xs text-stone-500">
+        <p>{PKR_ESTIMATE_FOOTNOTE}</p>
+        <p>
+          Sample note: Each scrape captures the top rendered products on the page (typically ~16
+          items).
+        </p>
+      </div>
     </div>
   );
 }

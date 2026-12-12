@@ -10,7 +10,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { BrandProfile, CheckSnapshot, Competitor } from '../types';
+import type {
+  BrandProfile,
+  CheckSnapshot,
+  Competitor,
+  ExchangeRateInputs,
+  PkrDisplayOptions,
+} from '../types';
 import { formatRelativeTime } from '../utils/format';
 import { brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
@@ -35,6 +41,9 @@ interface SetupViewProps {
   snapshots: CheckSnapshot[];
   isDemo: boolean;
   isChecking: boolean;
+  exchangeRates: ExchangeRateInputs;
+  onChangeExchangeRates: (next: ExchangeRateInputs) => void;
+  pkrDisplay: PkrDisplayOptions;
   onSaveSetup: (
     profile: BrandProfile,
     competitors: Array<{ id?: string; name: string; url: string }>
@@ -68,6 +77,9 @@ export function SetupView({
   snapshots,
   isDemo,
   isChecking,
+  exchangeRates,
+  onChangeExchangeRates,
+  pkrDisplay,
   onSaveSetup,
   onCheckSingleAfterSave,
   onAfterSaveNavigate,
@@ -399,6 +411,60 @@ export function SetupView({
           </div>
         </div>
 
+        <div className="mt-6 rounded-xl border border-stone-200/80 bg-stone-50/60 p-4">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-sm font-semibold text-stone-900">Exchange rate</h3>
+            <p className="text-xs text-stone-500">
+              Enter your own USD and GBP to PKR rates for display-only approximate Rupee prices.
+            </p>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="exchange-rate-usd"
+                className="mb-1 block text-xs font-semibold text-stone-700"
+              >
+                USD to PKR
+              </label>
+              <input
+                id="exchange-rate-usd"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={exchangeRates.USD}
+                onChange={(e) =>
+                  onChangeExchangeRates({ ...exchangeRates, USD: e.target.value })
+                }
+                placeholder="Enter PKR per 1 USD"
+                className="w-full rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="exchange-rate-gbp"
+                className="mb-1 block text-xs font-semibold text-stone-700"
+              >
+                GBP to PKR
+              </label>
+              <input
+                id="exchange-rate-gbp"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={exchangeRates.GBP}
+                onChange={(e) =>
+                  onChangeExchangeRates({ ...exchangeRates, GBP: e.target.value })
+                }
+                placeholder="Enter PKR per 1 GBP"
+                className="w-full rounded-md border border-stone-200 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 transition focus:border-[#881337] focus:outline-none focus:ring-2 focus:ring-[#881337]/25"
+              />
+            </div>
+          </div>
+        </div>
+
         <AnimatePresence mode="wait">
           {saveError && (
             <motion.div
@@ -521,6 +587,7 @@ export function SetupView({
         <ProductsTable
           products={activePreviewSnapshot?.products ?? []}
           competitorUrl={activePreviewComp?.url}
+          pkrDisplay={pkrDisplay}
         />
       </motion.section>
     </div>

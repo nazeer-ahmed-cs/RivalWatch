@@ -1,5 +1,4 @@
 import type { ProductItem } from '../src/types.ts';
-import { convertToPkr } from '../src/utils/format.ts';
 import { sanitizePlainText, validatePublicHttpsUrl } from './urlGuard.ts';
 
 const OLOSTEP_SCRAPES_URL = 'https://api.olostep.com/v1/scrapes';
@@ -350,24 +349,9 @@ export function normalizeExtractedProducts(
 
     if (rawCurrencyCode !== null && !/^[A-Z]{3}$/.test(rawCurrencyCode)) continue;
 
-    const rawCurrPrice = currentExtracted.price;
-    const rawOrigPrice = originalExtracted.price;
-
-    const currentConverted =
-      rawCurrPrice !== null
-        ? convertToPkr(rawCurrPrice, rawCurrencyCode)
-        : { amount: null, currency: rawCurrencyCode };
-    const originalConverted =
-      rawOrigPrice !== null
-        ? convertToPkr(rawOrigPrice, rawCurrencyCode)
-        : { amount: null, currency: rawCurrencyCode };
-
-    const currentPrice = currentConverted.amount;
-    const originalPrice = originalConverted.amount;
-    const currency =
-      currentConverted.currency ??
-      originalConverted.currency ??
-      (rawCurrencyCode ? convertToPkr(1, rawCurrencyCode).currency : null);
+    const currentPrice = currentExtracted.price;
+    const originalPrice = originalExtracted.price;
+    const currency = rawCurrencyCode;
 
     const parsedDiscount = parseDiscountPercent(
       record.discount_percent ??

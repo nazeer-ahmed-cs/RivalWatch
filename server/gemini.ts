@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import type { BrandProfile, PriceChange } from '../src/types.ts';
-import { convertToPkr, formatCurrencyPrice } from '../src/utils/format.ts';
+import { formatCurrencyPrice } from '../src/utils/format.ts';
 import { sanitizePlainText } from './urlGuard.ts';
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
@@ -184,21 +184,17 @@ export async function generateDigestFromChanges(
 
   const payload = {
     ownerBrand: sanitizePlainText(profile.name || 'Your brand', 60) || 'Your brand',
-    changes: changes.slice(0, MAX_CHANGES_FOR_DIGEST).map((c) => {
-      const oldConverted = convertToPkr(c.oldPrice, c.currency);
-      const newConverted = convertToPkr(c.newPrice, c.currency);
-      return {
-        competitor: sanitizePlainText(c.competitor, 60),
-        product: sanitizePlainText(c.product, MAX_PRODUCT_NAME_LENGTH),
-        category: sanitizePlainText(c.category || 'Apparel', 60),
-        type: c.type,
-        oldPrice: oldConverted.amount,
-        newPrice: newConverted.amount,
-        currency: newConverted.currency ?? oldConverted.currency ?? c.currency,
-        discountPercent: c.discountPercent,
-        previousDiscountPercent: c.previousDiscountPercent ?? null,
-      };
-    }),
+    changes: changes.slice(0, MAX_CHANGES_FOR_DIGEST).map((c) => ({
+      competitor: sanitizePlainText(c.competitor, 60),
+      product: sanitizePlainText(c.product, MAX_PRODUCT_NAME_LENGTH),
+      category: sanitizePlainText(c.category || 'Apparel', 60),
+      type: c.type,
+      oldPrice: c.oldPrice,
+      newPrice: c.newPrice,
+      currency: c.currency,
+      discountPercent: c.discountPercent,
+      previousDiscountPercent: c.previousDiscountPercent ?? null,
+    })),
   };
 
   const contents = [

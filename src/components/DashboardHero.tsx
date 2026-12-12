@@ -64,7 +64,7 @@ function buildLiveCards(competitors: Competitor[], snapshots: CheckSnapshot[]): 
       cards.push({
         key: `${comp.id}:${product.productUrl ?? product.name}:${cards.length}`,
         image: safeImage,
-        href: displayUrl(comp.url, product.productUrl) ?? safeHttpsUrl(comp.url),
+        href: displayUrl(comp.url, product.productUrl),
         alt: `${comp.name} — ${product.name}`,
         brandName: comp.name,
         productName: product.name,

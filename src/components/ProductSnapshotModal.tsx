@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { CheckSnapshot, Competitor } from '../types';
+import type { CheckSnapshot, Competitor, PkrDisplayOptions } from '../types';
 import { formatShortDate, safeHttpsUrl } from '../utils/format';
 import { brandCover, brandMonogram } from '../utils/imagery';
 import { ProductsTable } from './ProductsTable';
@@ -9,6 +9,7 @@ import { ProductsTable } from './ProductsTable';
 interface ProductSnapshotModalProps {
   competitor: Competitor | null;
   snapshot: CheckSnapshot | undefined;
+  pkrDisplay?: PkrDisplayOptions;
   onClose: () => void;
 }
 
@@ -17,6 +18,7 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 export function ProductSnapshotModal({
   competitor,
   snapshot,
+  pkrDisplay,
   onClose,
 }: ProductSnapshotModalProps) {
   useEffect(() => {
@@ -105,7 +107,11 @@ export function ProductSnapshotModal({
             </div>
 
             <div className="overflow-y-auto">
-              <ProductsTable products={snapshot.products} competitorUrl={competitor.url} />
+              <ProductsTable
+                products={snapshot.products}
+                competitorUrl={competitor.url}
+                pkrDisplay={pkrDisplay}
+              />
             </div>
           </motion.div>
         </motion.div>

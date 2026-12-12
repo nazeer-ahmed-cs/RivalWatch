@@ -7,7 +7,36 @@ import { DiscountSummary } from './components/DiscountSummary';
 import { Header, type NavTab } from './components/Header';
 import { ProductSnapshotModal } from './components/ProductSnapshotModal';
 import { SetupView } from './components/SetupView';
-import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from './types';
+import type {
+  CheckNowResponse,
+  CheckSnapshot,
+  Competitor,
+  ExchangeRateInputs,
+  PkrDisplayOptions,
+  WorkspaceState,
+} from './types';
+import { PKR_ESTIMATE_FOOTNOTE, parseExchangeRate } from './utils/format';
+
+const EXCHANGE_RATES_STORAGE_KEY = 'rivalwatch_exchange_rates';
+
+function loadStoredExchangeRates(): ExchangeRateInputs {
+  try {
+    const raw = window.localStorage.getItem(EXCHANGE_RATES_STORAGE_KEY);
+    if (!raw) return { USD: '', GBP: '' };
+    const parsed = JSON.parse(raw) as Partial<ExchangeRateInputs>;
+    const usd =
+      typeof parsed?.USD === 'string' && parseExchangeRate(parsed.USD) !== null
+        ? parsed.USD.trim()
+        : '';
+    const gbp =
+      typeof parsed?.GBP === 'string' && parseExchangeRate(parsed.GBP) !== null
+        ? parsed.GBP.trim()
+        : '';
+    return { USD: usd, GBP: gbp };
+  } catch {
+    return { USD: '', GBP: '' };
+  }
+}
 
 type PendingLiveAction =
   | { type: 'scrape'; competitorId?: string }
@@ -32,6 +61,36 @@ export default function App() {
   const [passcodeModalOpen, setPasscodeModalOpen] = useState(false);
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
   const pendingActionRef = useRef<PendingLiveAction | null>(null);
+
+  // Display-only approximate PKR toggle (default off) and user-entered exchange rates
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRateInputs>(() =>
+    loadStoredExchangeRates()
+  );
+  const [showApproxPkr, setShowApproxPkr] = useState(false);
+
+  const usdRate = parseExchangeRate(exchangeRates.USD);
+  const gbpRate = parseExchangeRate(exchangeRates.GBP);
+  const hasRequiredExchangeRates = usdRate !== null && gbpRate !== null;
+  const effectiveShowApproxPkr = showApproxPkr && hasRequiredExchangeRates;
+  const pkrDisplay: PkrDisplayOptions = {
+    enabled: effectiveShowApproxPkr,
+    rates: {
+      USD: usdRate,
+      GBP: gbpRate,
+    },
+  };
+
+  function handleChangeExchangeRates(next: ExchangeRateInputs) {
+    setExchangeRates(next);
+    try {
+      window.localStorage.setItem(EXCHANGE_RATES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+    if (parseExchangeRate(next.USD) === null || parseExchangeRate(next.GBP) === null) {
+      setShowApproxPkr(false);
+    }
+  }
 
   useEffect(() => {
     fetchWorkspace();
@@ -346,7 +405,49 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 shrink-0">
+            <div className="flex items-center gap-2">
+              <label
+                className={`inline-flex items-center gap-2 select-none ${
+                  hasRequiredExchangeRates ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+                }`}
+              >
+                <span className="text-xs font-semibold text-stone-700">
+                  Show approx. PKR
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={effectiveShowApproxPkr}
+                  disabled={!hasRequiredExchangeRates}
+                  onClick={() => {
+                    if (hasRequiredExchangeRates) {
+                      setShowApproxPkr((prev) => !prev);
+                    }
+                  }}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#881337] disabled:cursor-not-allowed disabled:opacity-50 ${
+                    effectiveShowApproxPkr ? 'bg-[#881337]' : 'bg-stone-300'
+                  } ${hasRequiredExchangeRates ? 'cursor-pointer' : ''}`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                      effectiveShowApproxPkr ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </label>
+
+              {!hasRequiredExchangeRates && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('setup')}
+                  className="text-xs text-[#881337] hover:underline cursor-pointer"
+                >
+                  Enter exchange rates in Setup
+                </button>
+              )}
+            </div>
+
             {workspace?.isDemo && (
               <button
                 type="button"
@@ -442,6 +543,9 @@ export default function App() {
             snapshots={workspace.snapshots}
             isDemo={workspace.isDemo}
             isChecking={isChecking}
+            exchangeRates={exchangeRates}
+            onChangeExchangeRates={handleChangeExchangeRates}
+            pkrDisplay={pkrDisplay}
             onSaveSetup={async (p, c) => {
               await handleSaveSetup(p, c);
             }}
@@ -452,6 +556,7 @@ export default function App() {
           <ChangeTimeline
             changes={workspace.changes}
             competitors={workspace.competitors}
+            pkrDisplay={pkrDisplay}
           />
         ) : workspace.competitors.length === 0 ? (
           <section className="bg-white border border-stone-200 rounded-xl p-8 sm:p-12 text-center max-w-2xl mx-auto">
@@ -530,7 +635,8 @@ export default function App() {
                 ))}
               </div>
               <p className="text-xs text-stone-500">
-                Sample note: Each scrape captures the top rendered products on the page (typically ~16 items) in the storefront&apos;s displayed currency.
+                {PKR_ESTIMATE_FOOTNOTE} Each scrape captures the top rendered products on the page
+                (typically ~16 items).
               </p>
             </section>
 
@@ -539,6 +645,7 @@ export default function App() {
               changes={workspace.changes}
               competitors={workspace.competitors}
               compact
+              pkrDisplay={pkrDisplay}
               onViewAll={() => setActiveTab('timeline')}
             />
           </>
@@ -548,6 +655,7 @@ export default function App() {
       <ProductSnapshotModal
         competitor={inspectingCompetitor}
         snapshot={inspectingSnapshot}
+        pkrDisplay={pkrDisplay}
         onClose={() => setInspectingCompetitor(null)}
       />
 

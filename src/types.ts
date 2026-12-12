@@ -83,3 +83,16 @@ export interface CheckNowResponse {
   }>;
   digestError?: string;
 }
+
+export interface ExchangeRateInputs {
+  USD: string;
+  GBP: string;
+}
+
+export interface PkrDisplayOptions {
+  enabled: boolean;
+  rates: {
+    USD: number | null;
+    GBP: number | null;
+  };
+}

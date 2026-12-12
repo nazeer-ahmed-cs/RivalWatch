@@ -10,8 +10,13 @@ import {
   Tag,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { ChangeType, Competitor, PriceChange } from '../types';
-import { displayUrl, formatCurrencyPrice, formatShortDate } from '../utils/format';
+import type { ChangeType, Competitor, PkrDisplayOptions, PriceChange } from '../types';
+import {
+  PKR_ESTIMATE_FOOTNOTE,
+  displayUrl,
+  formatCurrencyPrice,
+  formatShortDate,
+} from '../utils/format';
 import { heroImage } from '../utils/imagery';
 import { EASE } from './motion';
 
@@ -19,6 +24,7 @@ interface ChangeTimelineProps {
   changes: PriceChange[];
   competitors: Competitor[];
   compact?: boolean;
+  pkrDisplay?: PkrDisplayOptions;
   onViewAll?: () => void;
 }
 
@@ -81,6 +87,7 @@ export function ChangeTimeline({
   changes,
   competitors,
   compact = false,
+  pkrDisplay,
   onViewAll,
 }: ChangeTimelineProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -249,8 +256,8 @@ export function ChangeTimeline({
                   const badge = badgeText(change);
                   const currentText =
                     change.type === 'removed_product'
-                      ? formatCurrencyPrice(change.oldPrice, change.currency)
-                      : formatCurrencyPrice(change.newPrice, change.currency);
+                      ? formatCurrencyPrice(change.oldPrice, change.currency, pkrDisplay)
+                      : formatCurrencyPrice(change.newPrice, change.currency, pkrDisplay);
 
                   const showWasPrice =
                     change.type !== 'new_arrival' &&
@@ -327,7 +334,7 @@ export function ChangeTimeline({
                         </span>
                         {showWasPrice && (
                           <span className="mt-0.5 block font-mono text-xs text-stone-500 tabular-nums">
-                            (was {formatCurrencyPrice(change.oldPrice, change.currency)}
+                            (was {formatCurrencyPrice(change.oldPrice, change.currency, pkrDisplay)}
                             {change.discountPercent ? `, ${change.discountPercent}% off` : ''})
                           </span>
                         )}
@@ -343,6 +350,12 @@ export function ChangeTimeline({
             </tbody>
           </table>
         </div>
+      )}
+
+      {displayedChanges.length > 0 && (
+        <p className="border-t border-stone-200 bg-stone-50/70 px-6 py-3 text-xs text-stone-500">
+          {PKR_ESTIMATE_FOOTNOTE}
+        </p>
       )}
     </section>
   );

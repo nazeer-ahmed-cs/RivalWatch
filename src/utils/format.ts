@@ -1,67 +1,54 @@
-const PKR_EXCHANGE_RATES: Record<string, number> = {
-  PKR: 1,
-  GBP: 355,
-  USD: 278,
-  EUR: 300,
-  AED: 75.7,
-  SAR: 74.1,
-  CAD: 200,
-  AUD: 180,
-  INR: 3.3,
-};
+import type { PkrDisplayOptions } from '../types';
 
-export function convertToPkr(
-  amount: number | null | undefined,
-  currency: string | null | undefined
-): { amount: number | null; currency: string | null } {
-  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
-    return {
-      amount: null,
-      currency: currency ? currency.trim().toUpperCase() : null,
-    };
+export const PKR_ESTIMATE_FOOTNOTE =
+  "Prices are scraped in the storefront's currency. PKR amounts are estimates using the rate you entered, and may differ from the store's own Rs price.";
+
+export function parseExchangeRate(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0 || num > 1_000_000) {
+    return null;
   }
-
-  const cur = currency ? currency.trim().toUpperCase() : '';
-  if (!cur || cur === 'PKR') {
-    return { amount: Math.round(amount), currency: 'PKR' };
-  }
-
-  const rate = PKR_EXCHANGE_RATES[cur];
-  if (rate) {
-    return { amount: Math.round(amount * rate), currency: 'PKR' };
-  }
-
-  return { amount, currency: cur };
+  return num;
 }
 
 export function formatCurrencyPrice(
   amount: number | null | undefined,
-  currency: string | null | undefined
+  currency: string | null | undefined,
+  pkrDisplay?: PkrDisplayOptions
 ): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
     return 'Price not shown';
   }
 
-  const converted = convertToPkr(amount, currency);
-  if (converted.amount === null) {
-    return 'Price not shown';
-  }
+  const cur = currency ? currency.trim().toUpperCase() : '';
 
-  if (!converted.currency || converted.currency === 'PKR') {
-    const formatted = Number.isInteger(converted.amount)
-      ? converted.amount.toLocaleString('en-PK')
-      : converted.amount.toLocaleString('en-PK', {
+  if (!cur || cur === 'PKR') {
+    const formatted = Number.isInteger(amount)
+      ? amount.toLocaleString('en-US')
+      : amount.toLocaleString('en-US', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
-    return `PKR ${formatted}`;
+    return `${cur || 'PKR'} ${formatted}`;
   }
 
-  const formatted = converted.amount.toLocaleString('en-US', {
+  const formatted = amount.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return `${converted.currency} ${formatted}`;
+  const base = `${cur} ${formatted}`;
+
+  if (pkrDisplay?.enabled && (cur === 'USD' || cur === 'GBP')) {
+    const rate = pkrDisplay.rates[cur];
+    if (rate !== null && Number.isFinite(rate) && rate > 0) {
+      const approxPkr = Math.round((amount * rate) / 10) * 10;
+      return `${base} (about Rs. ${approxPkr.toLocaleString('en-US')} approx.)`;
+    }
+  }
+
+  return base;
 }
 
 export function formatRelativeTime(isoString: string | null): string {
@@ -121,26 +108,15 @@ export function displayUrl(
   competitorPageUrl: string | null | undefined,
   productUrl: string | null | undefined
 ): string | null {
-  const safeProd = safeHttpsUrl(productUrl);
-  if (!safeProd) return null;
-
-  let parsedProduct: URL;
-  try {
-    parsedProduct = new URL(safeProd);
-  } catch {
-    return null;
-  }
-
-  if (competitorPageUrl === undefined || competitorPageUrl === null) {
-    return parsedProduct.toString();
-  }
-
   const safeComp = safeHttpsUrl(competitorPageUrl);
-  if (!safeComp) return null;
+  const safeProd = safeHttpsUrl(productUrl);
+  if (!safeComp || !safeProd) return null;
 
   let parsedCompetitor: URL;
+  let parsedProduct: URL;
   try {
     parsedCompetitor = new URL(safeComp);
+    parsedProduct = new URL(safeProd);
   } catch {
     return null;
   }
@@ -157,3 +133,4 @@ export function displayUrl(
     return null;
   }
 }
+
