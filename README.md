@@ -1,29 +1,30 @@
 # RivalWatch
 
-RivalWatch is a menu, price, and deal watcher for restaurants in Lahore, Pakistan. Add your restaurant plus 3–5 competitor menu URLs to scrape menus, compare timestamped snapshots, and read a plain-English digest with suggested actions.
+RivalWatch is a sale, price, and new-arrivals watcher for Pakistani fashion brands (e.g., Khaadi, Bareeze, Sapphire). Add your brand plus 2–4 competitor sale or new-arrival page URLs to track markdowns, new arrivals, and price shifts in a plain-English daily digest.
 
 ## Features
 
-- **Setup & Competitor Discovery**: Enter your restaurant name, city, and a list of competitor names + menu URLs (add, edit, remove), or use the **Find competitors** search helper.
-- **Parallel "Check now" Scraping**: Scrapes all configured competitors in parallel. If one competitor page fails, its card displays a clear error message while the remaining competitors still complete.
-- **Snapshot Diffing**: Stores one timestamped snapshot per competitor per check (`data/rivalwatch.json`), matches items by normalized name, and detects new items (`NEW`), removed items (`REMOVED`), and price increases/decreases (only when both prices are published).
-- **Gemini Action Digest**: Generates a plain-English digest under 150 words strictly from detected changes, with one suggested action per important shift.
-- **Demo Mode (`DEMO DATA`)**: Toggle Demo Mode to explore 5 days of seeded sample history for 3 fictional Lahore restaurants without mixing with live mode data.
+- **Setup Watchlist**: Enter your brand name and competitor sale/new-arrivals URLs (add, edit, remove).
+- **Parallel "Check now" Scraping**: Scrapes all competitors in parallel on the server. If one storefront fails, its card displays a clear error while the remaining competitors complete.
+- **URL-Matched & Currency-Safe Diffing**: Stores one timestamped snapshot per competitor per check (`data/rivalwatch.json`), matches products by `product_url` (falling back to normalized `name + category` only when URL is absent), never mixes currencies, and detects new arrivals (`NEW`), removed products (`REMOVED`), price drops/rises, new discounts, and discount shifts (`% OFF`).
+- **Gemini Action Digest**: Summarizes ONLY the detected changes under 150 words with one practical suggested action per important shift.
+- **Dashboard & Discount Leader**: Displays the latest digest, a **"Who Is Discounting Most"** summary, competitor cards, and a filterable change feed.
+- **Demo Mode (`DEMO DATA`)**: Loads 5 days of seeded history for 3 fictional Lahore fashion brands (price war, new arrivals, removed products, mixed currencies, and unpublished prices) completely isolated from live mode.
 
 ## How I use Olostep
 
-All Olostep calls run exclusively on the Node/Express backend using `Authorization: Bearer <OLOSTEP_API_KEY>` so the key never reaches front-end code:
+All Olostep calls run exclusively on the Node/Express server (`server/olostep.ts`) using `Authorization: Bearer <OLOSTEP_API_KEY>`, so the API key never reaches the browser:
 
-- **Scrape with `llm_extract` (`POST https://api.olostep.com/v1/scrapes`)**: Sends `formats: ["json"]` with `llm_extract.prompt` (`"Extract every menu item with its name, price in Rs, and category."`) and parses `result.json_content` into structured `{ name, price_rs, category }` items.
-- **`wait_before_scraping: 3000`**: Waits 3 seconds for JavaScript-rendered Lahore restaurant menus and delivery portals to finish loading before extracting items.
-- **Daily / per-check snapshot diffing**: Each check stores a timestamped snapshot per competitor and diffs it against the previous snapshot by normalized item name. Note honestly that some restaurant websites (such as `alkhan.com.pk`) do not publish prices online—when `price_rs` is `null`, RivalWatch never invents a price or treats it as `0`, and displays `"Price not published"` across the UI.
-- **Competitor discovery (`POST https://api.olostep.com/v1/searches`)**: Powers the optional **Find competitors** helper so owners can search queries like `"pizza places in Gulberg Lahore"` and add candidate websites directly.
+- **Scrape with `llm_extract` (`POST https://api.olostep.com/v1/scrapes`)**: Requests `formats: ["json"]` with an extraction prompt returning a structured `products` array (`name`, `product_url`, `current_price`, `original_price`, `currency`, `discount_percent`, `category`). A defensive server-side normalizer parses `result.json_content` and handles variant extractor keys (`price_usd`, `price_gbp`, `price_rs`, etc.).
+- **`wait_before_scraping: 5000`**: Waits 5 seconds for JavaScript-rendered Shopify, Magento, and custom fashion storefronts to hydrate product cards and sale badges before extracting.
+- **Snapshot diffing**: Each check appends a timestamped product snapshot per competitor and diffs it against the previous check to detect price drops/rises, new arrivals, removed items, and `% OFF` changes.
+- **Storefront currency behavior (honest note)**: Olostep does not currently provide a Pakistan proxy location, so international-aware Pakistani fashion storefronts often render prices in `USD` or `GBP` rather than `PKR`. RivalWatch preserves each storefront's displayed currency (`USD 47.20`, `GBP 35.00`, `PKR 4,990`), never converts currencies, and only compares prices when both snapshots share the same currency.
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` (already ignored in `.gitignore`) and configure:
+Copy `.env.example` to `.env` (ignored via `.gitignore`) and configure:
 
-- `OLOSTEP_API_KEY` — Server-side API key for Olostep scrapes and searches.
+- `OLOSTEP_API_KEY` — Server-side API key for Olostep `/v1/scrapes`.
 - `GEMINI_API_KEY` — Server-side API key for Gemini digest generation.
 - `APP_URL` — Public URL of the deployed application.
 

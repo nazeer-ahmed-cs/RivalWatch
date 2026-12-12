@@ -1,11 +1,11 @@
-import { AlertTriangle, ExternalLink, ListOrdered, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Package, RefreshCw } from 'lucide-react';
 import type { CheckSnapshot, Competitor } from '../types';
 import { extractHostname, formatRelativeTime } from '../utils/format';
 
 interface CompetitorCardProps {
   competitor: Competitor;
   latestSnapshot: CheckSnapshot | undefined;
-  onInspectMenu: (competitor: Competitor) => void;
+  onInspectProducts: (competitor: Competitor) => void;
   onCheckSingle: (competitorId: string) => void;
   isChecking: boolean;
 }
@@ -13,11 +13,11 @@ interface CompetitorCardProps {
 export function CompetitorCard({
   competitor,
   latestSnapshot,
-  onInspectMenu,
+  onInspectProducts,
   onCheckSingle,
   isChecking,
 }: CompetitorCardProps) {
-  const itemCount = latestSnapshot?.items.length ?? 0;
+  const productCount = latestSnapshot?.products.length ?? 0;
   const host = extractHostname(competitor.url);
 
   return (
@@ -25,14 +25,14 @@ export function CompetitorCard({
       <div>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="font-display text-base font-semibold text-stone-900 truncate">
+            <h3 className="font-display text-lg font-bold text-stone-900 truncate">
               {competitor.name}
             </h3>
             <a
               href={competitor.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-[#E85D04] transition-colors mt-0.5 max-w-full"
+              className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-[#881337] transition-colors mt-0.5 max-w-full"
             >
               <span className="truncate">{host}</span>
               <ExternalLink className="w-3 h-3 shrink-0" />
@@ -52,7 +52,7 @@ export function CompetitorCard({
         <div className="mt-3 pt-3 border-t border-stone-100 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
           <span>Checked {formatRelativeTime(competitor.lastCheckedAt)}</span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{itemCount} items tracked</span>
+          <span className="tabular-nums">{productCount} products</span>
         </div>
 
         {competitor.lastError && (
@@ -69,12 +69,12 @@ export function CompetitorCard({
       <div className="flex items-center justify-between gap-2 pt-1">
         <button
           type="button"
-          onClick={() => onInspectMenu(competitor)}
+          onClick={() => onInspectProducts(competitor)}
           disabled={!latestSnapshot}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <ListOrdered className="w-3.5 h-3.5" />
-          <span>View menu</span>
+          <Package className="w-3.5 h-3.5" />
+          <span>View products</span>
         </button>
 
         <button

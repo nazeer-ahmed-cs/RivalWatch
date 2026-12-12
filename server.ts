@@ -6,7 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import type { CheckNowResponse, CheckSnapshot, Competitor, PriceChange } from './src/types.ts';
 import { diffSnapshots } from './server/diffEngine.ts';
 import { generateDigestFromChanges } from './server/gemini.ts';
-import { scrapeMenuWithOlostep, searchCompetitorsWithOlostep } from './server/olostep.ts';
+import { scrapeProductsWithOlostep } from './server/olostep.ts';
 import {
   appendCheckResults,
   getActiveWorkspace,
@@ -43,14 +43,9 @@ app.post('/api/setup', (req, res) => {
   const competitorsRaw = req.body?.competitors;
 
   const name = typeof profileRaw?.name === 'string' ? profileRaw.name.trim() : '';
-  const city = typeof profileRaw?.city === 'string' ? profileRaw.city.trim() : '';
 
   if (!name) {
-    res.status(400).json({ error: 'Please enter your restaurant name.' });
-    return;
-  }
-  if (!city) {
-    res.status(400).json({ error: 'Please enter your city or neighborhood.' });
+    res.status(400).json({ error: 'Please enter your fashion brand name.' });
     return;
   }
 
@@ -59,8 +54,8 @@ app.post('/api/setup', (req, res) => {
     return;
   }
 
-  if (competitorsRaw.length > 5) {
-    res.status(400).json({ error: 'You can track up to 5 competitors at a time.' });
+  if (competitorsRaw.length > 6) {
+    res.status(400).json({ error: 'You can track up to 6 competitor URLs.' });
     return;
   }
 
@@ -70,7 +65,9 @@ app.post('/api/setup', (req, res) => {
     const compUrl = typeof item?.url === 'string' ? item.url.trim() : '';
 
     if (!compName || !compUrl) {
-      res.status(400).json({ error: 'Each competitor needs both a name and a menu URL.' });
+      res.status(400).json({
+        error: 'Each competitor needs both a brand name and a sale/new-arrivals URL.',
+      });
       return;
     }
 
@@ -87,24 +84,8 @@ app.post('/api/setup', (req, res) => {
     });
   }
 
-  const updated = updateWorkspaceSetup({ name, city }, validatedCompetitors);
+  const updated = updateWorkspaceSetup({ name }, validatedCompetitors);
   res.json(updated);
-});
-
-app.post('/api/search-competitors', async (req, res) => {
-  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-  if (!query) {
-    res.status(400).json({ error: 'Enter a search query like "pizza places in Gulberg Lahore".' });
-    return;
-  }
-
-  try {
-    const results = await searchCompetitorsWithOlostep(query);
-    res.json({ results });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to search competitors.';
-    res.status(502).json({ error: message });
-  }
 });
 
 app.post('/api/scrape', async (req, res) => {
@@ -113,14 +94,16 @@ app.post('/api/scrape', async (req, res) => {
     typeof req.body?.competitorId === 'string' ? req.body.competitorId : null;
 
   if (workspace.competitors.length === 0) {
-    res.status(400).json({ error: 'Add at least one competitor in Setup before checking.' });
+    res.status(400).json({
+      error: 'Add at least one competitor URL in Setup before running a check.',
+    });
     return;
   }
 
   const nowIso = new Date().toISOString();
   const today = nowIso.slice(0, 10);
 
-  // Demo mode runs strictly on isolated demo data without mixing with live scrapes
+  // Demo mode stays strictly isolated from live scrapes
   if (workspace.isDemo) {
     const results: CheckNowResponse['results'] = [];
     const updatedCompetitors: Competitor[] = [];
@@ -143,7 +126,7 @@ app.post('/api/scrape', async (req, res) => {
         competitorId: comp.id,
         competitorName: comp.name,
         ok: true,
-        itemsExtracted: latestSnap?.items.length ?? 0,
+        productsExtracted: latestSnap?.products.length ?? 0,
         changesDetected: latestChanges.length,
       });
     }
@@ -181,8 +164,8 @@ app.post('/api/scrape', async (req, res) => {
 
   const scrapeTasks = await Promise.allSettled(
     competitorsToScrape.map(async (comp) => {
-      const { items } = await scrapeMenuWithOlostep(comp.url);
-      return { comp, items };
+      const { products } = await scrapeProductsWithOlostep(comp.url);
+      return { comp, products };
     })
   );
 
@@ -204,7 +187,7 @@ app.post('/api/scrape', async (req, res) => {
         competitorName: comp.name,
         date: checkTimestamp.slice(0, 10),
         capturedAt: checkTimestamp,
-        items: settled.value.items,
+        products: settled.value.products,
       };
 
       const previousSnapshot = workspace.snapshots
@@ -249,7 +232,7 @@ app.post('/api/scrape', async (req, res) => {
         competitorId: comp.id,
         competitorName: comp.name,
         ok: true,
-        itemsExtracted: outcome.snapshot.items.length,
+        productsExtracted: outcome.snapshot.products.length,
         changesDetected: outcome.changes.length,
       });
     } else {
@@ -262,7 +245,7 @@ app.post('/api/scrape', async (req, res) => {
         competitorId: comp.id,
         competitorName: comp.name,
         ok: false,
-        itemsExtracted: 0,
+        productsExtracted: 0,
         changesDetected: 0,
         error: outcome.error,
       });
@@ -276,7 +259,7 @@ app.post('/api/scrape', async (req, res) => {
     null
   );
 
-  // Send only the newly detected changes from this check to Gemini for the digest
+  // Send ONLY the newly detected changes to Gemini
   let digestError: string | undefined;
   const anySucceeded = results.some((r) => r.ok);
 

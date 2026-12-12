@@ -1,23 +1,21 @@
-import { Sparkles, RotateCw } from 'lucide-react';
+import { RotateCw, Sparkles } from 'lucide-react';
 import type { DigestReport } from '../types';
 import { formatRelativeTime } from '../utils/format';
 
 interface DigestPanelProps {
   digest: DigestReport | null;
-  restaurantName: string;
-  city: string;
+  brandName: string;
   onRefreshDigest: () => void;
   isRefreshing: boolean;
-  hasChanges: boolean;
+  hasSnapshots: boolean;
 }
 
 export function DigestPanel({
   digest,
-  restaurantName,
-  city,
+  brandName,
   onRefreshDigest,
   isRefreshing,
-  hasChanges,
+  hasSnapshots,
 }: DigestPanelProps) {
   return (
     <section
@@ -28,18 +26,12 @@ export function DigestPanel({
         <div>
           <h2
             id="digest-heading"
-            className="font-display text-lg font-semibold text-stone-900"
+            className="font-display text-xl font-bold text-stone-900"
           >
-            Latest Competitor Digest
+            Latest Digest
           </h2>
           <p className="text-xs text-stone-500 mt-0.5">
-            <span>{restaurantName || 'Your restaurant'}</span>
-            {city ? (
-              <>
-                <span aria-hidden="true" className="mx-1.5">·</span>
-                <span>{city}</span>
-              </>
-            ) : null}
+            <span>{brandName || 'Your fashion brand'}</span>
             {digest ? (
               <>
                 <span aria-hidden="true" className="mx-1.5">·</span>
@@ -52,7 +44,7 @@ export function DigestPanel({
         <button
           type="button"
           onClick={onRefreshDigest}
-          disabled={isRefreshing || !hasChanges}
+          disabled={isRefreshing || !hasSnapshots}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
         >
           <RotateCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
@@ -67,9 +59,9 @@ export function DigestPanel({
           </p>
         ) : (
           <div className="flex items-start gap-3 text-sm text-stone-600">
-            <Sparkles className="w-4 h-4 text-[#E85D04] shrink-0 mt-0.5" />
+            <Sparkles className="w-4 h-4 text-[#881337] shrink-0 mt-0.5" />
             <p>
-              Run <strong>Check now</strong> to scrape your competitors’ menus and generate a plain-English action digest under 150 words.
+              Run <strong>Check now</strong> to scrape your competitors’ sale and new-arrival pages and generate a plain-English digest under 150 words.
             </p>
           </div>
         )}

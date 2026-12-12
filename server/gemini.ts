@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import type { PriceChange, RestaurantProfile } from '../src/types.ts';
+import type { BrandProfile, PriceChange } from '../src/types.ts';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -17,36 +17,45 @@ function getGeminiClient(): GoogleGenAI {
   });
 }
 
+function formatChangePrice(price: number | null, currency: string | null): string {
+  if (price === null || price === undefined) return 'Price not shown';
+  const cur = currency ? `${currency} ` : '';
+  const formatted =
+    currency === 'PKR' ? price.toLocaleString('en-PK') : price.toFixed(2);
+  return `${cur}${formatted}`;
+}
+
 export async function generateDigestFromChanges(
-  profile: RestaurantProfile,
+  profile: BrandProfile,
   changes: PriceChange[]
 ): Promise<string> {
   if (changes.length === 0) {
-    return 'No price, new item, or removed item changes were detected across your tracked competitors in the latest check.';
+    return 'No new arrivals, price shifts, or discount changes were detected across your tracked fashion brands in the latest check.';
   }
 
   const ai = getGeminiClient();
 
   const suppliedChanges = changes.slice(0, 30).map((c) => ({
     competitor: c.competitor,
-    item: c.item,
+    product: c.product,
     category: c.category,
     type: c.type,
-    oldPrice: c.oldPrice !== null ? `Rs. ${c.oldPrice}` : 'Price not published',
-    newPrice: c.newPrice !== null ? `Rs. ${c.newPrice}` : 'Price not published',
+    oldPrice: c.oldPrice !== null ? formatChangePrice(c.oldPrice, c.currency) : null,
+    newPrice: c.newPrice !== null ? formatChangePrice(c.newPrice, c.currency) : null,
+    currency: c.currency,
+    discountPercent: c.discountPercent,
+    previousDiscountPercent: c.previousDiscountPercent ?? null,
     date: c.date.slice(0, 10),
   }));
 
-  const ownerLabel = profile.name
-    ? `${profile.name}${profile.city ? ` (${profile.city})` : ''}`
-    : 'the restaurant owner';
+  const brandLabel = profile.name ? profile.name : 'your fashion brand';
 
   const response = await ai.models.generateContent({
     model: 'gemini-4-hydrogen',
-    contents: `Owner Restaurant: ${ownerLabel}\n\nSupplied Changes (JSON):\n${JSON.stringify(suppliedChanges, null, 2)}`,
+    contents: `My Brand: ${brandLabel}\n\nSupplied Changes (JSON):\n${JSON.stringify(suppliedChanges, null, 2)}`,
     config: {
       systemInstruction:
-        'You are a concise restaurant market advisor. Use ONLY the supplied changes JSON—never invent items, prices, or competitors. Write a plain-English digest strictly UNDER 150 WORDS total. Format published prices as "Rs. X" and never write "Rs. null" or guess missing prices. For each important change (price drops/rises, or new/removed items if no price changes exist), state what changed and add one concrete suggested action (e.g. "Rival X dropped Zinger Burger from Rs. 699 to Rs. 599. Consider a lunch combo."). If there are no changes, say so plainly. No markdown headers or filler.',
+        'You are a concise fashion retail pricing advisor. Use ONLY the supplied changes JSON—never invent products, brands, percentages, or prices, and never convert currencies. Write a plain-English digest strictly UNDER 150 WORDS total. Format prices using their own currency (e.g. "USD 47.20", "GBP 35.00", "PKR 4,990") or "Price not shown" if null. For each important change (discounts, price drops/rises, new arrivals, or removed items), summarize what moved and add one practical suggested response (example: "Bareeze marked Casuals 25% off. Consider a limited-time offer on your matching lawn."). If no changes exist, say so plainly. No markdown headers or filler.',
     },
   });
 

@@ -1,12 +1,64 @@
-import type { CheckSnapshot, MenuItem, PriceChange } from '../src/types.ts';
+import type { CheckSnapshot, PriceChange, ProductItem } from '../src/types.ts';
 
-export function normalizeItemName(name: string): string {
-  return name
+function normalizeText(text: string): string {
+  return text
     .toLowerCase()
     .trim()
     .replace(/[^\w\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function normalizeUrlForMatch(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const paramsToStrip = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid', 'ref'];
+    for (const p of paramsToStrip) {
+      parsed.searchParams.delete(p);
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    const query = parsed.searchParams.toString();
+    return `${parsed.hostname.toLowerCase()}${cleanPath}${query ? `?${query}` : ''}`;
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
+export function getProductMatchKey(product: ProductItem): string {
+  if (product.productUrl && product.productUrl.trim()) {
+    return `url:${normalizeUrlForMatch(product.productUrl)}`;
+  }
+  // Only fall back to normalized name + category when URL is missing; never match on name alone
+  return `nc:${normalizeText(product.name)}::${normalizeText(product.category || 'apparel')}`;
+}
+
+function effectiveDiscountPercent(product: ProductItem): number | null {
+  if (product.discountPercent !== null && product.discountPercent > 0) {
+    return product.discountPercent;
+  }
+  if (
+    product.originalPrice !== null &&
+    product.currentPrice !== null &&
+    product.originalPrice > product.currentPrice
+  ) {
+    const pct = Math.round(((product.originalPrice - product.currentPrice) / product.originalPrice) * 100);
+    return pct > 0 && pct < 100 ? pct : null;
+  }
+  return null;
+}
+
+function hasDiscount(product: ProductItem): boolean {
+  return (
+    effectiveDiscountPercent(product) !== null ||
+    (product.originalPrice !== null &&
+      product.currentPrice !== null &&
+      product.originalPrice > product.currentPrice)
+  );
+}
+
+function sameCurrency(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  return a.trim().toUpperCase() === b.trim().toUpperCase();
 }
 
 export function diffSnapshots(
@@ -18,72 +70,124 @@ export function diffSnapshots(
   }
 
   const changes: PriceChange[] = [];
-  const prevByKey = new Map<string, MenuItem>();
-  for (const item of previousSnapshot.items) {
-    const key = normalizeItemName(item.name);
-    if (key) prevByKey.set(key, item);
+  const prevByKey = new Map<string, ProductItem>();
+  for (const prod of previousSnapshot.products) {
+    prevByKey.set(getProductMatchKey(prod), prod);
   }
 
-  const nextByKey = new Map<string, MenuItem>();
-  for (const item of nextSnapshot.items) {
-    const key = normalizeItemName(item.name);
-    if (key) nextByKey.set(key, item);
+  const nextByKey = new Map<string, ProductItem>();
+  for (const prod of nextSnapshot.products) {
+    nextByKey.set(getProductMatchKey(prod), prod);
   }
 
   const changeDate = nextSnapshot.capturedAt;
 
-  // 1. New items & Price increases/decreases
-  for (const [key, nextItem] of nextByKey.entries()) {
-    const prevItem = prevByKey.get(key);
+  for (const [key, nextProd] of nextByKey.entries()) {
+    const prevProd = prevByKey.get(key);
+    const nextDiscount = effectiveDiscountPercent(nextProd);
 
-    if (!prevItem) {
+    // 1. New arrival
+    if (!prevProd) {
       changes.push({
-        id: `${nextSnapshot.id}-new-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-new-${changes.length}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
-        item: nextItem.name,
-        category: nextItem.category || 'Menu',
-        type: 'new_item',
+        product: nextProd.name,
+        url: nextProd.productUrl,
+        category: nextProd.category,
+        type: 'new_arrival',
         oldPrice: null,
-        newPrice: nextItem.price,
+        newPrice: nextProd.currentPrice,
+        currency: nextProd.currency,
+        discountPercent: nextDiscount,
         date: changeDate,
       });
       continue;
     }
 
-    // Only compare prices when BOTH are non-null (never treat null as 0)
+    const prevDiscount = effectiveDiscountPercent(prevProd);
+
+    // 2. Price drops and rises (ONLY when currency matches and both prices are non-null)
     if (
-      prevItem.price !== null &&
-      nextItem.price !== null &&
-      prevItem.price !== nextItem.price
+      sameCurrency(prevProd.currency, nextProd.currency) &&
+      prevProd.currentPrice !== null &&
+      nextProd.currentPrice !== null &&
+      Math.abs(prevProd.currentPrice - nextProd.currentPrice) >= 0.01
     ) {
-      const type = nextItem.price < prevItem.price ? 'price_decrease' : 'price_increase';
+      const type = nextProd.currentPrice < prevProd.currentPrice ? 'price_drop' : 'price_rise';
       changes.push({
-        id: `${nextSnapshot.id}-${type}-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-${type}-${changes.length}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
-        item: nextItem.name,
-        category: nextItem.category || prevItem.category || 'Menu',
+        product: nextProd.name,
+        url: nextProd.productUrl || prevProd.productUrl,
+        category: nextProd.category || prevProd.category,
         type,
-        oldPrice: prevItem.price,
-        newPrice: nextItem.price,
+        oldPrice: prevProd.currentPrice,
+        newPrice: nextProd.currentPrice,
+        currency: nextProd.currency,
+        discountPercent: nextDiscount,
+        previousDiscountPercent: prevDiscount,
+        date: changeDate,
+      });
+    }
+
+    // 3. New discount (original_price or discount_percent newly appeared)
+    if (!hasDiscount(prevProd) && hasDiscount(nextProd)) {
+      changes.push({
+        id: `${nextSnapshot.id}-new-discount-${changes.length}`,
+        competitor: nextSnapshot.competitorName,
+        competitorId: nextSnapshot.competitorId,
+        product: nextProd.name,
+        url: nextProd.productUrl || prevProd.productUrl,
+        category: nextProd.category || prevProd.category,
+        type: 'new_discount',
+        oldPrice: nextProd.originalPrice ?? prevProd.currentPrice,
+        newPrice: nextProd.currentPrice,
+        currency: nextProd.currency || prevProd.currency,
+        discountPercent: nextDiscount,
+        previousDiscountPercent: null,
+        date: changeDate,
+      });
+    } else if (
+      prevDiscount !== null &&
+      nextDiscount !== null &&
+      prevDiscount !== nextDiscount
+    ) {
+      // 4. Discount change (e.g. 25% OFF became 40% OFF)
+      changes.push({
+        id: `${nextSnapshot.id}-discount-change-${changes.length}`,
+        competitor: nextSnapshot.competitorName,
+        competitorId: nextSnapshot.competitorId,
+        product: nextProd.name,
+        url: nextProd.productUrl || prevProd.productUrl,
+        category: nextProd.category || prevProd.category,
+        type: 'discount_change',
+        oldPrice: prevProd.currentPrice,
+        newPrice: nextProd.currentPrice,
+        currency: nextProd.currency || prevProd.currency,
+        discountPercent: nextDiscount,
+        previousDiscountPercent: prevDiscount,
         date: changeDate,
       });
     }
   }
 
-  // 2. Removed items
-  for (const [key, prevItem] of prevByKey.entries()) {
+  // 5. Removed products
+  for (const [key, prevProd] of prevByKey.entries()) {
     if (!nextByKey.has(key)) {
       changes.push({
-        id: `${nextSnapshot.id}-removed-${key.replace(/\s+/g, '-')}`,
+        id: `${nextSnapshot.id}-removed-${changes.length}`,
         competitor: nextSnapshot.competitorName,
         competitorId: nextSnapshot.competitorId,
-        item: prevItem.name,
-        category: prevItem.category || 'Menu',
-        type: 'removed_item',
-        oldPrice: prevItem.price,
+        product: prevProd.name,
+        url: prevProd.productUrl,
+        category: prevProd.category,
+        type: 'removed_product',
+        oldPrice: prevProd.currentPrice,
         newPrice: null,
+        currency: prevProd.currency,
+        discountPercent: effectiveDiscountPercent(prevProd),
         date: changeDate,
       });
     }

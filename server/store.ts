@@ -1,19 +1,21 @@
 import fs from 'fs';
 import path from 'path';
 import type {
+  BrandProfile,
   CheckSnapshot,
   Competitor,
   DigestReport,
   PriceChange,
-  RestaurantProfile,
   WorkspaceState,
 } from '../src/types.ts';
 import { buildDemoWorkspace } from './demoData.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'rivalwatch.json');
+const STORE_VERSION = 2;
 
 interface PersistedData {
+  version: number;
   demoMode: boolean;
   live: WorkspaceState;
   demo: WorkspaceState | null;
@@ -23,7 +25,6 @@ function createDefaultLiveWorkspace(): WorkspaceState {
   return {
     profile: {
       name: '',
-      city: 'Lahore',
     },
     competitors: [],
     snapshots: [],
@@ -43,6 +44,7 @@ function readStore(): PersistedData {
   ensureDataDir();
   if (!fs.existsSync(DATA_FILE)) {
     const initial: PersistedData = {
+      version: STORE_VERSION,
       demoMode: false,
       live: createDefaultLiveWorkspace(),
       demo: null,
@@ -54,13 +56,26 @@ function readStore(): PersistedData {
   try {
     const raw = fs.readFileSync(DATA_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PersistedData>;
+    if (parsed.version !== STORE_VERSION) {
+      const resetStore: PersistedData = {
+        version: STORE_VERSION,
+        demoMode: false,
+        live: createDefaultLiveWorkspace(),
+        demo: null,
+      };
+      fs.writeFileSync(DATA_FILE, JSON.stringify(resetStore, null, 2), 'utf-8');
+      return resetStore;
+    }
+
     return {
+      version: STORE_VERSION,
       demoMode: Boolean(parsed.demoMode),
       live: parsed.live ?? createDefaultLiveWorkspace(),
       demo: parsed.demo ?? null,
     };
   } catch {
     return {
+      version: STORE_VERSION,
       demoMode: false,
       live: createDefaultLiveWorkspace(),
       demo: null,
@@ -104,7 +119,7 @@ export function resetDemoWorkspace(): WorkspaceState {
 }
 
 export function updateWorkspaceSetup(
-  profile: RestaurantProfile,
+  profile: BrandProfile,
   competitorsInput: Array<{ id?: string; name: string; url: string }>
 ): WorkspaceState {
   const store = readStore();
@@ -128,7 +143,6 @@ export function updateWorkspaceSetup(
   const validIds = new Set(nextCompetitors.map((c) => c.id));
   target.profile = {
     name: profile.name.trim(),
-    city: profile.city.trim(),
   };
   target.competitors = nextCompetitors;
   target.snapshots = target.snapshots.filter((s) => validIds.has(s.competitorId));
@@ -152,17 +166,14 @@ export function appendCheckResults(
   const store = readStore();
   const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
-  // Store one snapshot per competitor per check, with timestamp
   target.snapshots = [...target.snapshots, ...newSnapshots].sort((a, b) =>
     a.capturedAt.localeCompare(b.capturedAt)
   );
 
-  // Prepend newly detected changes (newest first)
   target.changes = [...newChanges, ...target.changes].sort((a, b) =>
     b.date.localeCompare(a.date)
   );
 
-  // Recompute per-competitor change counts
   target.competitors = updatedCompetitors.map((comp) => ({
     ...comp,
     changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,

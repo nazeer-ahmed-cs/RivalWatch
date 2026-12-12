@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, RotateCcw, Store } from 'lucide-react';
+import { AlertCircle, ArrowRight, RotateCcw, ShoppingBag } from 'lucide-react';
 import { ChangeTimeline } from './components/ChangeTimeline';
 import { CompetitorCard } from './components/CompetitorCard';
 import { DigestPanel } from './components/DigestPanel';
+import { DiscountSummary } from './components/DiscountSummary';
 import { Header, type NavTab } from './components/Header';
-import { MenuSnapshotModal } from './components/MenuSnapshotModal';
+import { ProductSnapshotModal } from './components/ProductSnapshotModal';
 import { SetupView } from './components/SetupView';
 import type { CheckNowResponse, CheckSnapshot, Competitor, WorkspaceState } from './types';
 
@@ -74,7 +75,7 @@ export default function App() {
       setWorkspace(data);
       setBannerMessage({
         type: 'info',
-        text: 'Demo dataset restored with 5 days of seeded history for 3 competitors.',
+        text: 'DEMO DATA restored with 5 days of history for 3 fictional Lahore fashion brands.',
       });
     } catch (err) {
       setBannerMessage({
@@ -116,7 +117,7 @@ export default function App() {
       });
       const data = (await res.json()) as CheckNowResponse & { error?: string };
       if (!res.ok) {
-        throw new Error(data.error || 'Menu check failed.');
+        throw new Error(data.error || 'Check failed.');
       }
 
       setWorkspace(data.workspace);
@@ -127,19 +128,19 @@ export default function App() {
       if (data.digestError) {
         setBannerMessage({
           type: 'error',
-          text: `Menus updated, but digest failed: ${data.digestError}`,
+          text: `Snapshots saved, but digest failed: ${data.digestError}`,
         });
       } else if (failedCount > 0) {
         setBannerMessage({
           type: 'error',
-          text: `Checked ${data.results.length} competitor(s): ${failedCount} failed (see card details).`,
+          text: `Checked ${data.results.length} brand(s): ${failedCount} failed (see card details).`,
         });
       } else {
         setBannerMessage({
           type: 'info',
           text: workspace.isDemo
-            ? 'Demo check complete — displaying 5-day seeded comparison and digest.'
-            : `Checked ${data.results.length} competitor(s) and detected ${totalChanges} menu change(s).`,
+            ? 'DEMO DATA check complete — displaying 5-day price war, new arrivals, and digest.'
+            : `Checked ${data.results.length} brand(s) and detected ${totalChanges} change(s).`,
         });
       }
     } catch (err) {
@@ -184,7 +185,7 @@ export default function App() {
     : undefined;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F7F4] text-stone-900">
+    <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-stone-900">
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -193,29 +194,23 @@ export default function App() {
         canCheckNow={Boolean(workspace && workspace.competitors.length > 0)}
       />
 
-      {/* Workspace Context & Demo Mode Bar */}
-      <div className="border-b border-stone-200 bg-white/70">
+      {/* Brand Context & Demo Mode Bar */}
+      <div className="border-b border-stone-200 bg-white/75">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
             {workspace?.profile.name ? (
               <>
-                <span className="font-display font-semibold text-stone-900">
+                <span className="font-display font-bold text-stone-900">
                   {workspace.profile.name}
                 </span>
-                {workspace.profile.city ? (
-                  <>
-                    <span aria-hidden="true" className="text-stone-400">·</span>
-                    <span className="text-stone-600">{workspace.profile.city}</span>
-                  </>
-                ) : null}
                 <span aria-hidden="true" className="text-stone-400">·</span>
                 <span className="text-xs text-stone-500 tabular-nums">
-                  {workspace.competitors.length} tracked rivals
+                  {workspace.competitors.length} tracked competitors
                 </span>
               </>
             ) : (
               <span className="text-stone-600 text-sm">
-                No restaurant configured yet — set up your competitors or explore Demo Mode.
+                No fashion brand configured yet — add your watchlist or explore Demo Mode.
               </span>
             )}
           </div>
@@ -241,8 +236,8 @@ export default function App() {
                 role="switch"
                 aria-checked={Boolean(workspace?.isDemo)}
                 onClick={() => handleToggleDemoMode(!workspace?.isDemo)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] ${
-                  workspace?.isDemo ? 'bg-[#E85D04]' : 'bg-stone-300'
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#881337] ${
+                  workspace?.isDemo ? 'bg-[#881337]' : 'bg-stone-300'
                 }`}
               >
                 <span
@@ -256,12 +251,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* Clear Demo Mode Label Banner */}
+      {/* Clear DEMO DATA Banner */}
       {workspace?.isDemo && (
         <div className="bg-amber-50 border-b border-amber-200">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
             <p className="font-medium">
-              <strong className="font-bold tracking-wide">DEMO DATA</strong> — Showing 5 days of seeded sample history for 3 fictional Lahore restaurants. Live mode never mixes with demo data.
+              <strong className="font-bold tracking-wide">DEMO DATA</strong> — 5 days of seeded history for 3 fictional Lahore fashion brands (price war, new arrivals, and removed items). Live mode stays completely separate.
             </p>
             <button
               type="button"
@@ -324,22 +319,22 @@ export default function App() {
           />
         ) : workspace.competitors.length === 0 ? (
           <section className="bg-white border border-stone-200 rounded-xl p-8 sm:p-12 text-center max-w-2xl mx-auto">
-            <div className="w-12 h-12 rounded-xl bg-orange-50 border border-orange-200/70 flex items-center justify-center mx-auto text-[#E85D04]">
-              <Store className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-[#881337]/10 flex items-center justify-center mx-auto text-[#881337]">
+              <ShoppingBag className="w-6 h-6" />
             </div>
-            <h1 className="font-display text-2xl font-bold text-stone-900 mt-5 text-balance">
-              Watch competitor menus and Rs. price moves without checking manually
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-stone-900 mt-5 text-balance">
+              Track competitor sales, markdowns, and new arrivals automatically
             </h1>
-            <p className="text-sm text-stone-600 mt-2.5 max-w-lg mx-auto leading-relaxed">
-              Add your restaurant and 3–5 local rivals to scrape their menus, detect price drops or new combos, and get a plain-English daily action digest.
+            <p className="text-sm text-stone-600 mt-3 max-w-lg mx-auto leading-relaxed">
+              Add your fashion brand and 2–4 competitor sale or new-arrival pages (like Khaadi, Bareeze, or Sapphire) to detect price drops, % OFF changes, and get an actionable digest.
             </p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={() => setActiveTab('setup')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#E85D04] hover:bg-[#D14F00] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#881337] hover:bg-[#6D0E2B] rounded-lg transition-colors cursor-pointer"
               >
-                <span>Set up your restaurant</span>
+                <span>Set up your watchlist</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button
@@ -356,11 +351,16 @@ export default function App() {
             {/* Latest Digest at Top */}
             <DigestPanel
               digest={workspace.digest}
-              restaurantName={workspace.profile.name}
-              city={workspace.profile.city}
+              brandName={workspace.profile.name}
               onRefreshDigest={handleRefreshDigest}
               isRefreshing={isRefreshingDigest}
-              hasChanges={workspace.snapshots.length > 0}
+              hasSnapshots={workspace.snapshots.length > 0}
+            />
+
+            {/* Who Is Discounting Most */}
+            <DiscountSummary
+              competitors={workspace.competitors}
+              snapshots={workspace.snapshots}
             />
 
             {/* Competitor Cards Grid */}
@@ -368,16 +368,16 @@ export default function App() {
               <div className="flex items-center justify-between gap-4">
                 <h2
                   id="competitors-heading"
-                  className="font-display text-lg font-semibold text-stone-900"
+                  className="font-display text-xl font-bold text-stone-900"
                 >
-                  Tracked Competitors
+                  Tracked Fashion Brands
                 </h2>
                 <button
                   type="button"
                   onClick={() => setActiveTab('setup')}
                   className="text-xs font-semibold text-stone-600 hover:text-stone-900 transition-colors cursor-pointer"
                 >
-                  Edit competitors →
+                  Edit watchlist →
                 </button>
               </div>
 
@@ -387,7 +387,7 @@ export default function App() {
                     key={comp.id}
                     competitor={comp}
                     latestSnapshot={getLatestSnapshotFor(comp.id)}
-                    onInspectMenu={setInspectingCompetitor}
+                    onInspectProducts={setInspectingCompetitor}
                     onCheckSingle={(id) => handleCheckNow(id)}
                     isChecking={isChecking}
                   />
@@ -395,7 +395,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* Price-Change Timeline Preview */}
+            {/* Change Feed Preview */}
             <ChangeTimeline
               changes={workspace.changes}
               competitors={workspace.competitors}
@@ -406,7 +406,7 @@ export default function App() {
         )}
       </main>
 
-      <MenuSnapshotModal
+      <ProductSnapshotModal
         competitor={inspectingCompetitor}
         snapshot={inspectingSnapshot}
         onClose={() => setInspectingCompetitor(null)}

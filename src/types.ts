@@ -1,12 +1,18 @@
 export type ChangeType =
-  | 'price_decrease'
-  | 'price_increase'
-  | 'new_item'
-  | 'removed_item';
+  | 'new_arrival'
+  | 'removed_product'
+  | 'price_drop'
+  | 'price_rise'
+  | 'new_discount'
+  | 'discount_change';
 
-export interface MenuItem {
+export interface ProductItem {
   name: string;
-  price: number | null;
+  productUrl: string | null;
+  currentPrice: number | null;
+  originalPrice: number | null;
+  currency: string | null;
+  discountPercent: number | null;
   category: string;
 }
 
@@ -25,19 +31,23 @@ export interface CheckSnapshot {
   competitorName: string;
   date: string; // YYYY-MM-DD
   capturedAt: string; // ISO timestamp
-  items: MenuItem[];
+  products: ProductItem[];
 }
 
 export interface PriceChange {
   id: string;
   competitor: string;
   competitorId: string;
-  item: string;
+  product: string;
+  url: string | null;
   category: string;
+  type: ChangeType;
   oldPrice: number | null;
   newPrice: number | null;
-  type: ChangeType;
-  date: string; // ISO timestamp or YYYY-MM-DD
+  currency: string | null;
+  discountPercent: number | null;
+  previousDiscountPercent?: number | null;
+  date: string; // ISO timestamp
 }
 
 export interface DigestReport {
@@ -46,24 +56,17 @@ export interface DigestReport {
   changeCount: number;
 }
 
-export interface RestaurantProfile {
+export interface BrandProfile {
   name: string;
-  city: string;
 }
 
 export interface WorkspaceState {
-  profile: RestaurantProfile;
+  profile: BrandProfile;
   competitors: Competitor[];
   snapshots: CheckSnapshot[];
   changes: PriceChange[];
   digest: DigestReport | null;
   isDemo: boolean;
-}
-
-export interface CandidateSite {
-  url: string;
-  title: string;
-  description: string;
 }
 
 export interface CheckNowResponse {
@@ -72,7 +75,7 @@ export interface CheckNowResponse {
     competitorId: string;
     competitorName: string;
     ok: boolean;
-    itemsExtracted: number;
+    productsExtracted: number;
     changesDetected: number;
     error?: string;
   }>;

@@ -1,8 +1,24 @@
-export function formatPublishedRs(amount: number | null | undefined): string {
+export function formatCurrencyPrice(
+  amount: number | null | undefined,
+  currency: string | null | undefined
+): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) {
-    return 'Price not published';
+    return 'Price not shown';
   }
-  return `Rs. ${amount.toLocaleString('en-PK')}`;
+
+  const cur = currency ? currency.trim().toUpperCase() : '';
+  if (cur === 'PKR') {
+    const formatted = Number.isInteger(amount)
+      ? amount.toLocaleString('en-PK')
+      : amount.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `PKR ${formatted}`;
+  }
+
+  const formatted = amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return cur ? `${cur} ${formatted}` : formatted;
 }
 
 export function formatRelativeTime(isoString: string | null): string {
