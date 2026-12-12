@@ -14,6 +14,10 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'rivalwatch.json');
 const STORE_VERSION = 2;
 
+// Vercel's filesystem is read-only and ephemeral, so keep state in memory there.
+const IS_SERVERLESS = Boolean(process.env.VERCEL);
+let memoryStore: PersistedData | null = null;
+
 interface PersistedData {
   version: number;
   demoMode: boolean;
@@ -58,6 +62,18 @@ function ensureDataDir(): void {
 }
 
 function readStore(): PersistedData {
+  if (IS_SERVERLESS) {
+    if (!memoryStore) {
+      memoryStore = {
+        version: STORE_VERSION,
+        demoMode: false,
+        live: createDefaultLiveWorkspace(),
+        demo: null,
+      };
+    }
+    return structuredClone(memoryStore);
+  }
+
   ensureDataDir();
   if (!fs.existsSync(DATA_FILE)) {
     const initial: PersistedData = {
@@ -101,6 +117,11 @@ function readStore(): PersistedData {
 }
 
 function writeStore(data: PersistedData): void {
+  if (IS_SERVERLESS) {
+    memoryStore = structuredClone(data);
+    return;
+  }
+
   ensureDataDir();
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
 }
