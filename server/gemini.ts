@@ -1,10 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import type { BrandProfile, PriceChange } from '../src/types.ts';
 
-function getGeminiClient(): GoogleGenAI {
+function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error('GEMINI_API_KEY is not configured. Add it in Settings > Secrets.');
+    return null;
   }
 
   return new GoogleGenAI({
@@ -34,6 +34,9 @@ export async function generateDigestFromChanges(
   }
 
   const ai = getGeminiClient();
+  if (!ai) {
+    return 'Digest unavailable: GEMINI_API_KEY is not configured. Add it in Vercel Project Settings > Environment Variables to enable AI digests.';
+  }
 
   const suppliedChanges = changes.slice(0, 30).map((c) => ({
     competitor: c.competitor,
