@@ -94,13 +94,19 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
       ? Math.floor(parsed.dailyLiveScrapeCount)
       : 0;
 
+  const hasNonPkrDemo = Boolean(
+    parsed.demo?.snapshots?.some((snap) =>
+      snap.products?.some((p) => p.currency && p.currency !== 'PKR')
+    )
+  );
+
   return {
     version: STORE_VERSION,
     demoMode: Boolean(parsed.demoMode),
     dailyScrapeDate: today,
     dailyLiveScrapeCount: count,
     live: parsed.live ?? createDefaultLiveWorkspace(),
-    demo: parsed.demo ?? null,
+    demo: hasNonPkrDemo ? buildDemoWorkspace() : (parsed.demo ?? null),
   };
 }
 

@@ -1,3 +1,39 @@
+const PKR_EXCHANGE_RATES: Record<string, number> = {
+  PKR: 1,
+  GBP: 355,
+  USD: 278,
+  EUR: 300,
+  AED: 75.7,
+  SAR: 74.1,
+  CAD: 200,
+  AUD: 180,
+  INR: 3.3,
+};
+
+export function convertToPkr(
+  amount: number | null | undefined,
+  currency: string | null | undefined
+): { amount: number | null; currency: string | null } {
+  if (amount === null || amount === undefined || !Number.isFinite(amount)) {
+    return {
+      amount: null,
+      currency: currency ? currency.trim().toUpperCase() : null,
+    };
+  }
+
+  const cur = currency ? currency.trim().toUpperCase() : '';
+  if (!cur || cur === 'PKR') {
+    return { amount: Math.round(amount), currency: 'PKR' };
+  }
+
+  const rate = PKR_EXCHANGE_RATES[cur];
+  if (rate) {
+    return { amount: Math.round(amount * rate), currency: 'PKR' };
+  }
+
+  return { amount, currency: cur };
+}
+
 export function formatCurrencyPrice(
   amount: number | null | undefined,
   currency: string | null | undefined
@@ -6,19 +42,26 @@ export function formatCurrencyPrice(
     return 'Price not shown';
   }
 
-  const cur = currency ? currency.trim().toUpperCase() : '';
-  if (cur === 'PKR') {
-    const formatted = Number.isInteger(amount)
-      ? amount.toLocaleString('en-PK')
-      : amount.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const converted = convertToPkr(amount, currency);
+  if (converted.amount === null) {
+    return 'Price not shown';
+  }
+
+  if (!converted.currency || converted.currency === 'PKR') {
+    const formatted = Number.isInteger(converted.amount)
+      ? converted.amount.toLocaleString('en-PK')
+      : converted.amount.toLocaleString('en-PK', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
     return `PKR ${formatted}`;
   }
 
-  const formatted = amount.toLocaleString('en-US', {
+  const formatted = converted.amount.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-  return cur ? `${cur} ${formatted}` : formatted;
+  return `${converted.currency} ${formatted}`;
 }
 
 export function formatRelativeTime(isoString: string | null): string {
