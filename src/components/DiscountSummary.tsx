@@ -108,7 +108,7 @@ export function DiscountSummary({ competitors, snapshots }: DiscountSummaryProps
   return (
     <section
       aria-labelledby="discount-summary-heading"
-      className="bg-white border border-stone-200 rounded-xl p-5"
+      className="bg-white border border-stone-200 rounded-xl p-4 md:p-5"
     >
       <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-2 pb-4 border-b border-stone-100">
         <div>

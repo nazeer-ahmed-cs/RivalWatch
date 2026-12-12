@@ -951,6 +951,7 @@ export default function App() {
             <DigestPanel
               digest={workspace.digest}
               brandName={workspace.profile.name}
+              competitorNames={workspace.competitors.map((comp) => comp.name)}
               onRefreshDigest={() => handleRefreshDigest()}
               isRefreshing={isRefreshingDigest}
               hasSnapshots={workspace.snapshots.length > 0}

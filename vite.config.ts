@@ -4,11 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// Single source of truth for absolute URLs in index.html (OG/Twitter images).
+// Override with SITE_URL when deploying to a different domain.
+const SITE_URL = (process.env.SITE_URL || 'https://rivalwatch-eta.vercel.app').replace(
+  /\/$/,
+  ''
+);
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'inject-site-url',
+        transformIndexHtml(html: string): string {
+          return html.replaceAll('%SITE_URL%', SITE_URL);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

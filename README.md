@@ -1,3 +1,5 @@
+<p align="center"><img src="public/brand/rivalwatch-logo-v2.png" width="120" alt="RivalWatch logo"></p>
+
 # RivalWatch
 
 **Competitor price tracker for clothing brands.** RivalWatch watches rival fashion brands' sale and new-arrival pages, compares each check with the last one, and writes a short plain-English digest of what changed, with a suggested action.
