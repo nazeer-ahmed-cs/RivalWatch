@@ -405,3 +405,216 @@ test('POST /api/setup accepts optional uid and presetDomain while still rejectin
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/setup requires passcode and keeps Demo Mode cookie-local', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-setup-auth-test-'));
+  const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
+  const prevPasscode = process.env.ADMIN_PASSCODE;
+
+  process.env.RIVALWATCH_DATA_DIR = tmpDir;
+  process.env.ADMIN_PASSCODE = 'test-secret-passcode';
+
+  try {
+    await setDemoMode(false);
+
+    await withTestServer(async (baseUrl) => {
+      const payload = {
+        profile: { name: 'Auth Test' },
+        competitors: [{ name: 'Bareeze', url: 'https://www.bareeze.com/sale' }],
+      };
+
+      const noHeaderRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(noHeaderRes.status, 401);
+      const noHeaderBody = (await noHeaderRes.json()) as { passcodeRequired?: boolean };
+      assert.equal(noHeaderBody.passcodeRequired, true);
+
+      const withHeaderRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Passcode': 'test-secret-passcode',
+        },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(withHeaderRes.status, 200);
+      const withHeaderBody = (await withHeaderRes.json()) as {
+        profile: { name: string };
+      };
+      assert.equal(withHeaderBody.profile.name, 'Auth Test');
+
+      const demoRes = await fetch(`${baseUrl}/api/demo-mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(demoRes.status, 200);
+      const cookie = demoRes.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(cookie);
+
+      const liveRes = await fetch(`${baseUrl}/api/workspace`);
+      assert.equal(liveRes.status, 200);
+      const liveBody = (await liveRes.json()) as { isDemo: boolean };
+      assert.equal(liveBody.isDemo, false);
+
+      const demoWorkspaceRes = await fetch(`${baseUrl}/api/workspace`, {
+        headers: { cookie },
+      });
+      assert.equal(demoWorkspaceRes.status, 200);
+      const demoWorkspaceBody = (await demoWorkspaceRes.json()) as { isDemo: boolean };
+      assert.equal(demoWorkspaceBody.isDemo, true);
+
+      const demoSetupRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie },
+        body: JSON.stringify({
+          profile: { name: 'Demo Edit' },
+          competitors: [{ name: 'Demo Store', url: 'https://www.bareeze.com/sale' }],
+        }),
+      });
+      assert.equal(demoSetupRes.status, 200);
+      const demoSetupBody = (await demoSetupRes.json()) as {
+        profile: { name: string };
+        isDemo: boolean;
+      };
+      assert.equal(demoSetupBody.isDemo, true);
+      assert.equal(demoSetupBody.profile.name, 'Demo Edit');
+
+      const liveAfterRes = await fetch(`${baseUrl}/api/workspace`);
+      const liveAfterBody = (await liveAfterRes.json()) as {
+        profile: { name: string };
+        isDemo: boolean;
+      };
+      assert.equal(liveAfterBody.isDemo, false);
+      assert.equal(liveAfterBody.profile.name, 'Auth Test');
+    });
+  } finally {
+    if (prevDataDir === undefined) {
+      delete process.env.RIVALWATCH_DATA_DIR;
+    } else {
+      process.env.RIVALWATCH_DATA_DIR = prevDataDir;
+    }
+    if (prevPasscode === undefined) {
+      delete process.env.ADMIN_PASSCODE;
+    } else {
+      process.env.ADMIN_PASSCODE = prevPasscode;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('live setup fails closed in production without ADMIN_PASSCODE while demo remains available', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-setup-prod-test-'));
+  const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
+  const prevPasscode = process.env.ADMIN_PASSCODE;
+  const prevNodeEnv = process.env.NODE_ENV;
+
+  process.env.RIVALWATCH_DATA_DIR = tmpDir;
+  delete process.env.ADMIN_PASSCODE;
+  process.env.NODE_ENV = 'production';
+
+  try {
+    await setDemoMode(false);
+
+    await withTestServer(async (baseUrl) => {
+      const setupRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: { name: 'Blocked Live' },
+          competitors: [{ name: 'Bareeze', url: 'https://www.bareeze.com/sale' }],
+        }),
+      });
+      assert.equal(setupRes.status, 503);
+      const setupBody = (await setupRes.json()) as { error?: string };
+      assert.match(setupBody.error ?? '', /ADMIN_PASSCODE/);
+
+      const demoRes = await fetch(`${baseUrl}/api/demo-mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      assert.equal(demoRes.status, 200);
+      const cookie = demoRes.headers.get('set-cookie')?.split(';')[0];
+      assert.ok(cookie);
+
+      const demoSetupRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie },
+        body: JSON.stringify({
+          profile: { name: 'Demo Works' },
+          competitors: [{ name: 'Demo Store', url: 'https://www.bareeze.com/sale' }],
+        }),
+      });
+      assert.equal(demoSetupRes.status, 200);
+      const demoSetupBody = (await demoSetupRes.json()) as { isDemo: boolean };
+      assert.equal(demoSetupBody.isDemo, true);
+    });
+  } finally {
+    if (prevDataDir === undefined) {
+      delete process.env.RIVALWATCH_DATA_DIR;
+    } else {
+      process.env.RIVALWATCH_DATA_DIR = prevDataDir;
+    }
+    if (prevPasscode === undefined) {
+      delete process.env.ADMIN_PASSCODE;
+    } else {
+      process.env.ADMIN_PASSCODE = prevPasscode;
+    }
+    if (prevNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/digest enforces the daily live digest cap before generation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-digest-cap-test-'));
+  const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
+  const prevPasscode = process.env.ADMIN_PASSCODE;
+  const prevMaxDigests = process.env.MAX_DAILY_DIGESTS;
+
+  process.env.RIVALWATCH_DATA_DIR = tmpDir;
+  process.env.ADMIN_PASSCODE = 'test-secret-passcode';
+  process.env.MAX_DAILY_DIGESTS = '0';
+
+  try {
+    await setDemoMode(false);
+
+    await withTestServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/digest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Passcode': 'test-secret-passcode',
+        },
+        body: JSON.stringify({}),
+      });
+      assert.equal(res.status, 429);
+      const body = (await res.json()) as { error?: string };
+      assert.match(body.error ?? '', /Daily live digest limit reached/);
+    });
+  } finally {
+    if (prevDataDir === undefined) {
+      delete process.env.RIVALWATCH_DATA_DIR;
+    } else {
+      process.env.RIVALWATCH_DATA_DIR = prevDataDir;
+    }
+    if (prevPasscode === undefined) {
+      delete process.env.ADMIN_PASSCODE;
+    } else {
+      process.env.ADMIN_PASSCODE = prevPasscode;
+    }
+    if (prevMaxDigests === undefined) {
+      delete process.env.MAX_DAILY_DIGESTS;
+    } else {
+      process.env.MAX_DAILY_DIGESTS = prevMaxDigests;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

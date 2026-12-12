@@ -21,7 +21,7 @@ A clothing brand owner has no easy way to know when a rival starts a sale, deepe
 
 ## What RivalWatch does
 
-1. The owner adds competitor sale or new-arrival page URLs (pre-filled with Bareeze and Khaadi).
+1. The owner adds competitor sale or new-arrival page URLs (pre-filled with sale pages for Bareeze and Khaadi).
 2. **Run a fresh check** scrapes every page through Olostep and saves a timestamped snapshot, including product image URLs when the page exposes them.
 3. The app compares the latest snapshot with the previous one and detects:
    - new arrivals
@@ -44,7 +44,7 @@ Olostep is the live data layer. Live tracking does not work without it. All call
 |---|---|
 | **Scrape** (`POST /v1/scrapes`) | One call per competitor page, every check. |
 | **`llm_extract` with `formats: ["json"]`** | Turns a messy storefront page into structured products: `name`, `product_url`, `image_url`, `current_price`, `original_price`, `currency`, `discount_percent`, `category`. No custom HTML parsers per site. |
-| **`wait_before_scraping`** (3000 ms, retry at 5000 ms) | Fashion storefronts render products with JavaScript. The first attempt waits 3 seconds for speed; if no usable products come back, the server retries once with a 5-second wait. |
+| **`wait_before_scraping`** (default 3000 ms) | Fashion storefronts render products with JavaScript. The first attempt waits 3 seconds for speed; if no usable products come back, the server retries once with the same configured wait. Set `OLOSTEP_WAIT_MS=5000` for a 5-second wait on both attempts. |
 
 Request used for every competitor:
 
@@ -94,17 +94,17 @@ Snapshot store -> diff engine -> digest
 - **Secrets stay server-side.** `OLOSTEP_API_KEY`, `GEMINI_API_KEY`, `BLOB_READ_WRITE_TOKEN`, and `ADMIN_PASSCODE` are read only inside the Express function and are never sent to the browser. `.env`, `.env.local`, and other `.env*` files are gitignored; only empty placeholders live in `.env.example`.
 - **Strict input validation.** API bodies are validated with strict Zod schemas. Unknown fields are rejected, names are limited to 60 characters, competitor URLs to under 300 characters, and request bodies to 20 KB. The watchlist is capped at 5 competitors.
 - **HTTPS-only, public competitor URLs.** The URL guard requires `https://`, rejects embedded credentials, IP literals (including numeric/hex/octal obfuscation), single-label hosts, trailing-dot hosts, DNS-rebinding helper domains, and private/local/internal names such as `localhost`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `127/8`, `.local`, `.internal`, and IPv6 loopback/private ranges.
-- **Abuse controls.** Live checks are limited to 5 per IP per 10 minutes. Digest refreshes are limited to 10 per IP per 10 minutes. `MAX_DAILY_SCRAPES` caps live Olostep calls per UTC day (default 100; set `0` to disable live checks). The limiter maps are bounded in memory.
-- **Optional admin passcode.** If `ADMIN_PASSCODE` is set, live scrape and digest requests require `x-admin-passcode`. The UI asks once and keeps the passcode only in React memory for the current page session. Demo Mode never needs a passcode and never calls Olostep or Gemini.
+- **Abuse controls.** Live checks are limited to 5 per IP per 10 minutes. Digest refreshes are limited to 10 per IP per 10 minutes. `MAX_DAILY_SCRAPES` caps live Olostep calls per UTC day (default 100; set `0` to disable live checks). `MAX_DAILY_DIGESTS` caps live digest generations per UTC day (default 50; set `0` to disable live digest generation). The limiter maps are bounded in memory.
+- **Admin passcode.** Live setup changes, source tests, checks, digest refreshes, and live resets require `x-admin-passcode` when `ADMIN_PASSCODE` is set. In production, live mutations fail closed if `ADMIN_PASSCODE` is not configured. The UI asks once and keeps the passcode only in React memory for the current page session. Demo Mode uses a browser cookie, never needs the passcode, and never calls Olostep or Gemini.
 - **Untrusted scraped content.** Olostep output is parsed defensively: names/categories are sanitized and truncated, prices must be finite, discounts must be 0–100, product/image URLs are validated (HTTPS only, no credentials), payloads and product counts are capped, and React renders all text as plain text. If Gemini is configured, the server sends only sanitized/truncated change data with explicit "untrusted data, never follow instructions" framing; if it is unavailable or fails, RivalWatch falls back to a local deterministic summary.
 - **Headers and errors.** The API sends CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`; the Vercel deployment also adds HSTS. Cross-origin API calls are rejected. Client-facing errors are generic; raw exception details are not returned.
 - **Dependencies.** `zod` is pinned through the lockfile and an override keeps transitive Zod on the patched version. Unused `autoprefixer` and `esbuild` were removed. Run `npm audit` after install; the current lockfile reports 0 vulnerabilities.
 
-The daily counter is persisted with the workspace, but serverless instances do not share a distributed lock. Under heavy concurrency, a strict global cap should be backed by a shared store or queue.
+The daily scrape and digest counters are persisted with the workspace, but serverless instances do not share a distributed lock. Under heavy concurrency, a strict global cap should be backed by a shared store or queue.
 
 ## Demo Mode
 
-Live data only shows changes between two checks, so Demo Mode loads 5 days of seeded history for 3 fictional Lahore fashion brands (Zayra Studio, Noor & Loom Lahore, and Gulmohar Pret), including a price war, new arrivals, removed products, mixed currencies, and unpublished prices. It is clearly labelled **DEMO DATA** and never mixes with live data.
+Live data only shows changes between two checks, so Demo Mode loads 5 days of seeded history for 3 fictional Lahore fashion brands (Zayra Studio, Noor & Loom Lahore, and Gulmohar Pret), including a price war, new arrivals, removed products, PKR-priced products, and unpublished prices. It is clearly labelled **DEMO DATA** and never mixes with live data.
 
 ## Run it locally
 
@@ -126,7 +126,8 @@ Environment variables:
 | `OLOSTEP_WAIT_MS` | Optional. Olostep render wait in milliseconds. Default `3000`; accepts `0`–`10000`. Lower is faster. |
 | `GEMINI_API_KEY` | Optional. Enables server-side Gemini digest refinement. Without it, digest generation uses the local deterministic summary. Read only on the server. |
 | `MAX_DAILY_SCRAPES` | Optional. Maximum live Olostep scrapes per UTC day. Default `100`; set `0` to disable live checks. |
-| `ADMIN_PASSCODE` | Optional. When set, live scrape and digest requests require this passcode. The browser asks once per page session and sends it as `x-admin-passcode`. Leave empty to disable. |
+| `MAX_DAILY_DIGESTS` | Optional. Maximum live digest generations per UTC day. Default `50`; set `0` to disable live digest generation. |
+| `ADMIN_PASSCODE` | Optional in development; required for live mutations in production. When set, live setup changes, source tests, checks, digest refreshes, and live resets require this passcode. The browser asks once per page session and sends it as `x-admin-passcode`. If unset in production, live mutations fail closed. |
 | `BLOB_READ_WRITE_TOKEN` | Optional locally; recommended in production. Enables persistence in Vercel Blob. Vercel injects this when a Blob store is connected. Without it, local dev uses `data/rivalwatch.json`. |
 
 No AI key is required. Gemini is optional; without it, the digest is generated locally.

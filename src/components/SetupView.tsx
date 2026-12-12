@@ -102,7 +102,7 @@ function rowsFromCompetitors(competitors: Competitor[]): EditableCompetitor[] {
   }
   return [
     { uid: nextUid(), name: 'Bareeze', url: 'https://www.bareeze.com/sale' },
-    { uid: nextUid(), name: 'Khaadi', url: 'https://pk.khaadi.com/' },
+    { uid: nextUid(), name: 'Khaadi', url: 'https://pk.khaadi.com/sale' },
   ];
 }
 

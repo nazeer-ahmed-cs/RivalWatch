@@ -49,6 +49,11 @@ type PendingLiveAction =
       input: { id?: string; name: string; url: string };
       resolve: (value: SourceTestResult | null) => void;
       reject: (err: Error) => void;
+    }
+  | {
+      type: 'unlock';
+      resolve: (passcode: string) => void;
+      reject: (err: Error) => void;
     };
 
 export default function App() {
@@ -69,8 +74,8 @@ export default function App() {
     text: string;
   } | null>(null);
 
-  // Kept strictly in React state memory
-  const [adminPasscode, setAdminPasscode] = useState('');
+  // Kept strictly in memory for this browser session
+  const adminPasscodeRef = useRef('');
   const [passcodeDraft, setPasscodeDraft] = useState('');
   const [passcodeModalOpen, setPasscodeModalOpen] = useState(false);
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
@@ -214,7 +219,8 @@ export default function App() {
 
   async function handleSaveSetup(
     profile: WorkspaceState['profile'],
-    competitorsInput: Array<{ id?: string; name: string; url: string }>
+    competitorsInput: Array<{ id?: string; name: string; url: string }>,
+    passcodeOverride?: string
   ): Promise<WorkspaceState> {
     const cleanPayload = {
       profile: { name: profile.name.trim() },
@@ -224,22 +230,45 @@ export default function App() {
         url: item.url.trim(),
       })),
     };
-    if (import.meta.env.DEV) {
-      console.debug('[setup] outgoing keys', {
-        topLevel: Object.keys(cleanPayload),
-        profile: Object.keys(cleanPayload.profile),
-        competitor: cleanPayload.competitors[0] ? Object.keys(cleanPayload.competitors[0]) : [],
+
+    let activePasscode = passcodeOverride ?? adminPasscodeRef.current;
+    if (workspace && !workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
+      activePasscode = await new Promise<string>((resolve, reject) => {
+        promptForPasscode({ type: 'unlock', resolve, reject });
       });
     }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (workspace && !workspace.isDemo && activePasscode) {
+      headers['X-Admin-Passcode'] = activePasscode;
+    }
+
     const res = await fetch('/api/setup', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(cleanPayload),
     });
-    const data = await res.json();
+    const data = (await res.json().catch(() => ({}))) as WorkspaceState & {
+      error?: string;
+      passcodeRequired?: boolean;
+    };
+
+    if (res.status === 401 && data.passcodeRequired && workspace && !workspace.isDemo) {
+      adminPasscodeRef.current = '';
+      const retryPasscode = await new Promise<string>((resolve, reject) => {
+        promptForPasscode(
+          { type: 'unlock', resolve, reject },
+          activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+        );
+      });
+      return handleSaveSetup(profile, competitorsInput, retryPasscode);
+    }
+
     if (!res.ok) {
       throw new Error(data.error || 'Failed to save setup.');
     }
+
+    adminPasscodeRef.current = activePasscode;
     const saved = data as WorkspaceState;
     setWorkspace(saved);
     return saved;
@@ -262,7 +291,7 @@ export default function App() {
     input: { id?: string; name: string; url: string },
     passcodeOverride?: string
   ): Promise<SourceTestResult | null> {
-    const activePasscode = passcodeOverride ?? adminPasscode;
+    const activePasscode = passcodeOverride ?? adminPasscodeRef.current;
     if (workspace && !workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
       return new Promise<SourceTestResult | null>((resolve, reject) => {
         promptForPasscode({ type: 'test', input, resolve, reject });
@@ -292,7 +321,7 @@ export default function App() {
     };
 
     if (res.status === 401 && data.passcodeRequired && workspace && !workspace.isDemo) {
-      setAdminPasscode('');
+      adminPasscodeRef.current = '';
       return new Promise<SourceTestResult | null>((resolve, reject) => {
         promptForPasscode(
           { type: 'test', input, resolve, reject },
@@ -309,7 +338,7 @@ export default function App() {
   }
 
   async function handleResetLiveData(passcodeOverride?: string): Promise<boolean> {
-    const activePasscode = passcodeOverride ?? adminPasscode;
+    const activePasscode = passcodeOverride ?? adminPasscodeRef.current;
     if (workspace && workspace.adminPasscodeRequired && !activePasscode) {
       promptForPasscode({ type: 'reset-live' });
       return false;
@@ -333,7 +362,7 @@ export default function App() {
     };
 
     if (res.status === 401 && data.passcodeRequired) {
-      setAdminPasscode('');
+      adminPasscodeRef.current = '';
       promptForPasscode(
         { type: 'reset-live' },
         activePasscode ? 'Incorrect passcode. Please try again.' : undefined
@@ -493,7 +522,7 @@ export default function App() {
       return;
     }
 
-    const activePasscode = passcodeOverride ?? adminPasscode;
+    const activePasscode = passcodeOverride ?? adminPasscodeRef.current;
     if (!workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
       promptForPasscode({ type: 'scrape', competitorId });
       return;
@@ -541,7 +570,7 @@ export default function App() {
           passcodeRequired?: boolean;
         };
         if (data.passcodeRequired && !workspace.isDemo) {
-          setAdminPasscode('');
+          adminPasscodeRef.current = '';
           promptForPasscode(
             { type: 'scrape', competitorId },
             activePasscode ? 'Incorrect passcode. Please try again.' : undefined
@@ -624,7 +653,7 @@ export default function App() {
     targetWorkspace: WorkspaceState | null,
     passcodeOverride?: string
   ): Promise<boolean> {
-    const activePasscode = passcodeOverride ?? adminPasscode;
+    const activePasscode = passcodeOverride ?? adminPasscodeRef.current;
     if (
       targetWorkspace &&
       !targetWorkspace.isDemo &&
@@ -659,7 +688,7 @@ export default function App() {
         targetWorkspace &&
         !targetWorkspace.isDemo
       ) {
-        setAdminPasscode('');
+        adminPasscodeRef.current = '';
         promptForPasscode(
           { type: 'digest' },
           activePasscode ? 'Incorrect passcode. Please try again.' : undefined
@@ -694,7 +723,7 @@ export default function App() {
       setPasscodeError('Please enter the passcode.');
       return;
     }
-    setAdminPasscode(cleaned);
+    adminPasscodeRef.current = cleaned;
     setPasscodeError(null);
     setPasscodeModalOpen(false);
     const pending = pendingActionRef.current;
@@ -712,6 +741,19 @@ export default function App() {
       } catch (err) {
         pending.reject(err instanceof Error ? err : new Error('Source test failed.'));
       }
+    } else if (pending?.type === 'unlock') {
+      pending.resolve(cleaned);
+    }
+  }
+
+  function closePasscodeModal() {
+    setPasscodeModalOpen(false);
+    const pending = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (pending?.type === 'test') {
+      pending.resolve(null);
+    } else if (pending?.type === 'unlock') {
+      pending.reject(new Error('Passcode entry cancelled.'));
     }
   }
 
@@ -1026,13 +1068,7 @@ export default function App() {
           aria-modal="true"
           aria-labelledby="passcode-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-sm"
-          onClick={() => {
-            setPasscodeModalOpen(false);
-            if (pendingActionRef.current?.type === 'test') {
-              pendingActionRef.current.resolve(null);
-            }
-            pendingActionRef.current = null;
-          }}
+          onClick={closePasscodeModal}
         >
           <form
             onSubmit={handleSubmitPasscode}
@@ -1077,13 +1113,7 @@ export default function App() {
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => {
-                  setPasscodeModalOpen(false);
-                  if (pendingActionRef.current?.type === 'test') {
-                    pendingActionRef.current.resolve(null);
-                  }
-                  pendingActionRef.current = null;
-                }}
+                onClick={closePasscodeModal}
                 className="rounded-lg px-3.5 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100 cursor-pointer"
               >
                 Cancel

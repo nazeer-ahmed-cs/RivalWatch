@@ -107,11 +107,13 @@ export function ChangeTimeline({
     () => changes.filter((change) => Boolean(change.lowConfidence)).length,
     [changes]
   );
+  const highConfidenceCount = changes.length - lowConfidenceCount;
+  const hiddenLowConfidence = !showLowConfidence && lowConfidenceCount > 0;
 
   const filteredChanges = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return changes.filter((change) => {
-      if (change.lowConfidence && (compact || !showLowConfidence)) {
+      if (change.lowConfidence && !showLowConfidence) {
         return false;
       }
       if (selectedCompetitor !== 'all' && change.competitorId !== selectedCompetitor) {
@@ -153,18 +155,32 @@ export function ChangeTimeline({
           <p className="mt-0.5 text-xs text-stone-500 tabular-nums">
             {filteredChanges.length}{' '}
             {filteredChanges.length === 1 ? 'change recorded' : 'changes recorded'}
+            {hiddenLowConfidence ? ` · ${lowConfidenceCount} low-confidence hidden` : ''}
           </p>
         </div>
 
-        {compact && onViewAll && changes.length > 10 && (
-          <button
-            type="button"
-            onClick={onViewAll}
-            className="shrink-0 self-start whitespace-nowrap text-xs font-semibold text-[#881337] transition-colors hover:text-[#6d0e2b] sm:self-auto cursor-pointer"
-          >
-            View all {changes.length} changes →
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          {compact && lowConfidenceCount > 0 && (
+            <label className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showLowConfidence}
+                onChange={(e) => setShowLowConfidence(e.target.checked)}
+                className="rounded border-amber-300 text-[#881337] focus:ring-[#881337]"
+              />
+              <span>Show low confidence ({lowConfidenceCount})</span>
+            </label>
+          )}
+          {compact && onViewAll && highConfidenceCount > 10 && (
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="shrink-0 whitespace-nowrap text-xs font-semibold text-[#881337] transition-colors hover:text-[#6d0e2b] cursor-pointer"
+            >
+              View all {highConfidenceCount} changes →
+            </button>
+          )}
+        </div>
       </div>
 
       {!compact && (
@@ -250,12 +266,16 @@ export function ChangeTimeline({
             <p className="mt-4 text-sm font-medium text-stone-800">
               {changes.length === 0
                 ? 'No product or price differences detected yet'
-                : 'No changes match your current filters'}
+                : hiddenLowConfidence
+                  ? 'No high-confidence changes match'
+                  : 'No changes match your current filters'}
             </p>
             <p className="mt-1 text-xs text-stone-500">
               {changes.length === 0
                 ? 'The first check saves a baseline snapshot for each brand. Run Check now again later to detect new arrivals, price shifts, and discounts.'
-                : 'Try clearing the search filter or selecting All brands.'}
+                : hiddenLowConfidence
+                  ? 'Low-confidence changes are hidden by default. Show low confidence to review them, or clear your filters.'
+                  : 'Try clearing the search filter or selecting All brands.'}
             </p>
           </div>
         </div>

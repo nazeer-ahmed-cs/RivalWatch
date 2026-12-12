@@ -38,8 +38,14 @@ interface PersistedData {
   demoMode: boolean;
   dailyScrapeDate: string;
   dailyLiveScrapeCount: number;
+  dailyDigestDate: string;
+  dailyDigestCount: number;
   live: WorkspaceState;
   demo: WorkspaceState | null;
+}
+
+interface WorkspaceModeOptions {
+  demo?: boolean;
 }
 
 function currentUtcDate(): string {
@@ -63,7 +69,7 @@ function createDefaultLiveWorkspace(): WorkspaceState {
       {
         id: 'comp-khaadi',
         name: 'Khaadi',
-        url: 'https://pk.khaadi.com/',
+        url: 'https://pk.khaadi.com/sale',
         lastCheckedAt: null,
         lastError: null,
         changeCount: 0,
@@ -82,6 +88,8 @@ function createInitialStore(): PersistedData {
     demoMode: false,
     dailyScrapeDate: currentUtcDate(),
     dailyLiveScrapeCount: 0,
+    dailyDigestDate: currentUtcDate(),
+    dailyDigestCount: 0,
     live: createDefaultLiveWorkspace(),
     demo: null,
   };
@@ -101,6 +109,14 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
     parsed.dailyLiveScrapeCount >= 0
       ? Math.floor(parsed.dailyLiveScrapeCount)
       : 0;
+  const sameDigestDay = parsed.dailyDigestDate === today;
+  const digestCount =
+    sameDigestDay &&
+    typeof parsed.dailyDigestCount === 'number' &&
+    Number.isFinite(parsed.dailyDigestCount) &&
+    parsed.dailyDigestCount >= 0
+      ? Math.floor(parsed.dailyDigestCount)
+      : 0;
 
   const hasNonPkrDemo = Boolean(
     parsed.demo?.snapshots?.some((snap) =>
@@ -113,6 +129,8 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
     demoMode: Boolean(parsed.demoMode),
     dailyScrapeDate: today,
     dailyLiveScrapeCount: count,
+    dailyDigestDate: today,
+    dailyDigestCount: digestCount,
     live: parsed.live ?? createDefaultLiveWorkspace(),
     demo: hasNonPkrDemo ? buildDemoWorkspace() : (parsed.demo ?? null),
   };
@@ -208,14 +226,17 @@ async function writeStore(data: PersistedData): Promise<void> {
   fs.writeFileSync(dataFile, JSON.stringify(data, null, 2), 'utf-8');
 }
 
+function workspaceFromStore(
+  store: PersistedData,
+  demoOverride?: boolean
+): WorkspaceState {
+  const demoMode = demoOverride ?? store.demoMode;
+  const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+  return { ...target, isDemo: demoMode };
+}
+
 function activeFromStore(store: PersistedData): WorkspaceState {
-  if (store.demoMode) {
-    if (!store.demo) {
-      store.demo = buildDemoWorkspace();
-    }
-    return { ...store.demo, isDemo: true };
-  }
-  return { ...store.live, isDemo: false };
+  return workspaceFromStore(store, store.demoMode);
 }
 
 function withLock<T>(task: () => Promise<T>): Promise<T> {
@@ -238,6 +259,17 @@ export function getActiveWorkspace(): Promise<WorkspaceState> {
   });
 }
 
+export function getWorkspaceForMode(demo: boolean): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    if (demo && !store.demo) {
+      store.demo = buildDemoWorkspace();
+      await writeStore(store);
+    }
+    return workspaceFromStore(store, demo);
+  });
+}
+
 export function setDemoMode(enabled: boolean): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
@@ -254,9 +286,8 @@ export function resetDemoWorkspace(): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
     store.demo = buildDemoWorkspace();
-    store.demoMode = true;
     await writeStore(store);
-    return activeFromStore(store);
+    return workspaceFromStore(store, true);
   });
 }
 
@@ -293,13 +324,48 @@ export function tryConsumeDailyLiveScrapes(
   });
 }
 
+export function tryConsumeDailyLiveDigests(
+  requestedCount: number,
+  maxDailyDigests: number
+): Promise<{ allowed: boolean; used: number; limit: number; remaining: number }> {
+  return withLock(async () => {
+    const store = await readStore();
+    const today = currentUtcDate();
+    if (store.dailyDigestDate !== today) {
+      store.dailyDigestDate = today;
+      store.dailyDigestCount = 0;
+    }
+
+    const used = store.dailyDigestCount;
+    if (used + requestedCount > maxDailyDigests) {
+      return {
+        allowed: false,
+        used,
+        limit: maxDailyDigests,
+        remaining: Math.max(0, maxDailyDigests - used),
+      };
+    }
+
+    store.dailyDigestCount = used + requestedCount;
+    await writeStore(store);
+    return {
+      allowed: true,
+      used: store.dailyDigestCount,
+      limit: maxDailyDigests,
+      remaining: Math.max(0, maxDailyDigests - store.dailyDigestCount),
+    };
+  });
+}
+
 export function updateWorkspaceSetup(
   profile: BrandProfile,
-  competitorsInput: Array<{ id?: string; name: string; url: string }>
+  competitorsInput: Array<{ id?: string; name: string; url: string }>,
+  options?: WorkspaceModeOptions
 ): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
-    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+    const demoMode = options?.demo ?? store.demoMode;
+    const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
     const existingById = new Map(target.competitors.map((c) => [c.id, c]));
     const nextCompetitors: Competitor[] = competitorsInput.map((item, idx) => {
@@ -327,13 +393,13 @@ export function updateWorkspaceSetup(
     target.snapshots = target.snapshots.filter((s) => validIds.has(s.competitorId));
     target.changes = target.changes.filter((c) => validIds.has(c.competitorId));
 
-    if (store.demoMode) {
+    if (demoMode) {
       store.demo = target;
     } else {
       store.live = target;
     }
     await writeStore(store);
-    return activeFromStore(store);
+    return workspaceFromStore(store, demoMode);
   });
 }
 
@@ -341,11 +407,13 @@ export function appendCheckResults(
   updatedCompetitors: Competitor[],
   newSnapshots: CheckSnapshot[],
   newChanges: PriceChange[],
-  digest: DigestReport | null
+  digest: DigestReport | null,
+  options?: WorkspaceModeOptions
 ): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
-    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+    const demoMode = options?.demo ?? store.demoMode;
+    const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
     target.snapshots = [...target.snapshots, ...newSnapshots].sort((a, b) =>
       a.capturedAt.localeCompare(b.capturedAt)
@@ -366,24 +434,28 @@ export function appendCheckResults(
       target.digest = digest;
     }
 
-    if (store.demoMode) {
+    if (demoMode) {
       store.demo = target;
     } else {
       store.live = target;
     }
     await writeStore(store);
-    return activeFromStore(store);
+    return workspaceFromStore(store, demoMode);
   });
 }
 
-export function applyCompetitorCheckResult(input: {
-  competitor: Competitor;
-  snapshot?: CheckSnapshot | null;
-  changes?: PriceChange[];
-}): Promise<WorkspaceState> {
+export function applyCompetitorCheckResult(
+  input: {
+    competitor: Competitor;
+    snapshot?: CheckSnapshot | null;
+    changes?: PriceChange[];
+  },
+  options?: WorkspaceModeOptions
+): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
-    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+    const demoMode = options?.demo ?? store.demoMode;
+    const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
     target.competitors = target.competitors.map((comp) =>
       comp.id === input.competitor.id ? { ...input.competitor } : comp
@@ -408,28 +480,32 @@ export function applyCompetitorCheckResult(input: {
       ).length,
     }));
 
-    if (store.demoMode) {
+    if (demoMode) {
       store.demo = target;
     } else {
       store.live = target;
     }
     await writeStore(store);
-    return activeFromStore(store);
+    return workspaceFromStore(store, demoMode);
   });
 }
 
-export function saveDigest(digest: DigestReport): Promise<WorkspaceState> {
+export function saveDigest(
+  digest: DigestReport,
+  options?: WorkspaceModeOptions
+): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();
-    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+    const demoMode = options?.demo ?? store.demoMode;
+    const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
     target.digest = digest;
-    if (store.demoMode) {
+    if (demoMode) {
       store.demo = target;
     } else {
       store.live = target;
     }
     await writeStore(store);
-    return activeFromStore(store);
+    return workspaceFromStore(store, demoMode);
   });
 }
 

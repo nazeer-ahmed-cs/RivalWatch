@@ -105,6 +105,8 @@ export function DashboardHero({
   isChecking,
 }: DashboardHeroProps) {
   const { competitors, snapshots, changes, profile } = workspace;
+  const highConfidenceChanges = changes.filter((change) => !change.lowConfidence);
+  const digestReportedNoChanges = workspace.digest?.changeCount === 0;
 
   let totalProducts = 0;
   let maxDiscount = 0;
@@ -133,7 +135,7 @@ export function DashboardHero({
   const stats = [
     { label: 'Competitors', value: competitors.length, suffix: '' },
     { label: 'Products tracked', value: totalProducts, suffix: '' },
-    { label: 'Changes logged', value: changes.length, suffix: '' },
+    { label: 'Changes logged', value: highConfidenceChanges.length, suffix: '' },
     { label: 'Peak markdown', value: maxDiscount, suffix: '%' },
   ];
 
@@ -141,7 +143,7 @@ export function DashboardHero({
   const illustrative = liveCards.length === 0;
   const cards = illustrative ? buildIllustrativeCards(competitors) : liveCards;
 
-  const tickerItems = changes.slice(0, 8);
+  const tickerItems = digestReportedNoChanges ? [] : highConfidenceChanges.slice(0, 8);
 
   return (
     <div className="space-y-5">

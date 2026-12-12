@@ -21,11 +21,11 @@ import { IpRateLimiter } from './rateLimit.ts';
 import {
   appendCheckResults,
   applyCompetitorCheckResult,
-  getActiveWorkspace,
+  getWorkspaceForMode,
   resetDemoWorkspace,
   resetLiveData,
   saveDigest,
-  setDemoMode,
+  tryConsumeDailyLiveDigests,
   tryConsumeDailyLiveScrapes,
   updateWorkspaceSetup,
 } from './store.ts';
@@ -70,6 +70,18 @@ function getMaxDailyScrapes(): number {
   return Math.min(Math.floor(parsed), 5_000);
 }
 
+function getMaxDailyDigests(): number {
+  const raw = process.env.MAX_DAILY_DIGESTS?.trim();
+  if (!raw) return 50;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return 50;
+  return Math.min(Math.floor(parsed), 1_000);
+}
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+}
+
 function getConfiguredPasscode(): string | null {
   const value = process.env.ADMIN_PASSCODE?.trim();
   return value ? value : null;
@@ -91,6 +103,63 @@ function extractPasscodeFromRequest(req: Request): string | undefined {
     return authHeader.slice(7).trim();
   }
   return undefined;
+}
+
+function requireLiveAdminPasscode(
+  req: Request,
+  res: Response,
+  action: string
+): boolean {
+  const configuredPasscode = getConfiguredPasscode();
+  if (!configuredPasscode) {
+    if (isProductionRuntime()) {
+      res.status(503).json({
+        error:
+          'Live mode is disabled because ADMIN_PASSCODE is not configured on the server.',
+      });
+      return false;
+    }
+    return true;
+  }
+
+  const provided = extractPasscodeFromRequest(req);
+  if (!isValidAdminPasscode(provided, configuredPasscode)) {
+    res.status(401).json({
+      error: `Passcode required for live ${action}.`,
+      passcodeRequired: true,
+    });
+    return false;
+  }
+  return true;
+}
+
+const DEMO_COOKIE = 'rivalwatch_demo';
+
+function isDemoRequest(req: Request): boolean {
+  const cookie = req.header('cookie');
+  if (!cookie) return false;
+  return cookie.split(';').some((entry) => {
+    const [name, ...valueParts] = entry.trim().split('=');
+    return name === DEMO_COOKIE && valueParts.join('=') === '1';
+  });
+}
+
+function setDemoCookie(res: Response): void {
+  res.cookie(DEMO_COOKIE, '1', {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProductionRuntime(),
+    path: '/',
+  });
+}
+
+function clearDemoCookie(res: Response): void {
+  res.clearCookie(DEMO_COOKIE, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProductionRuntime(),
+    path: '/',
+  });
 }
 
 function withWorkspaceMeta(workspace: WorkspaceState): WorkspaceState {
@@ -380,8 +449,8 @@ function rejectNonMethod(allowedMethod: 'GET' | 'POST') {
 app.all('/api/workspace', rejectNonMethod('GET'));
 app.get(
   '/api/workspace',
-  asyncRoute(async (_req, res) => {
-    res.json(withWorkspaceMeta(await getActiveWorkspace()));
+  asyncRoute(async (req, res) => {
+    res.json(withWorkspaceMeta(await getWorkspaceForMode(isDemoRequest(req))));
   })
 );
 
@@ -398,12 +467,17 @@ app.post(
     const enabled = Boolean(parsed.data.enabled);
     const reset = Boolean(parsed.data.reset);
 
-    if (reset) {
-      res.json(withWorkspaceMeta(await resetDemoWorkspace()));
+    if (reset || enabled) {
+      setDemoCookie(res);
+      const workspace = reset
+        ? await resetDemoWorkspace()
+        : await getWorkspaceForMode(true);
+      res.json(withWorkspaceMeta(workspace));
       return;
     }
 
-    res.json(withWorkspaceMeta(await setDemoMode(enabled)));
+    clearDemoCookie(res);
+    res.json(withWorkspaceMeta(await getWorkspaceForMode(false)));
   })
 );
 
@@ -411,6 +485,11 @@ app.all('/api/setup', rejectNonMethod('POST'));
 app.post(
   '/api/setup',
   asyncRoute(async (req, res) => {
+    const demo = isDemoRequest(req);
+    if (!demo && !requireLiveAdminPasscode(req, res, 'setup changes')) {
+      return;
+    }
+
     const parsed = SetupSchema.safeParse(req.body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -435,7 +514,8 @@ app.post(
 
     const updated = await updateWorkspaceSetup(
       { name: parsed.data.profile.name },
-      validatedCompetitors
+      validatedCompetitors,
+      { demo }
     );
     res.json(withWorkspaceMeta(updated));
   })
@@ -451,7 +531,8 @@ app.post(
       return;
     }
 
-    const workspace = await getActiveWorkspace();
+    const demo = isDemoRequest(req);
+    const workspace = await getWorkspaceForMode(demo);
     const targetCompetitorId = parsed.data.competitorId ?? null;
     const isTestMode = parsed.data.mode === 'test';
 
@@ -476,16 +557,8 @@ app.post(
         return;
       }
 
-      const configuredPasscode = getConfiguredPasscode();
-      if (configuredPasscode) {
-        const provided = extractPasscodeFromRequest(req);
-        if (!isValidAdminPasscode(provided, configuredPasscode)) {
-          res.status(401).json({
-            error: 'Passcode required for live source tests.',
-            passcodeRequired: true,
-          });
-          return;
-        }
+      if (!requireLiveAdminPasscode(req, res, 'source tests')) {
+        return;
       }
 
       const clientIp = getClientIp(req);
@@ -590,7 +663,9 @@ app.post(
         changeCount: changesForDigest.length,
       };
 
-      const updated = await appendCheckResults(updatedCompetitors, [], [], nextDigest);
+      const updated = await appendCheckResults(updatedCompetitors, [], [], nextDigest, {
+        demo: true,
+      });
       res.json({
         workspace: withWorkspaceMeta(updated),
         results,
@@ -599,16 +674,8 @@ app.post(
     }
 
     // Live Mode protections
-    const configuredPasscode = getConfiguredPasscode();
-    if (configuredPasscode) {
-      const provided = extractPasscodeFromRequest(req);
-      if (!isValidAdminPasscode(provided, configuredPasscode)) {
-        res.status(401).json({
-          error: 'Passcode required for live checks.',
-          passcodeRequired: true,
-        });
-        return;
-      }
+    if (!requireLiveAdminPasscode(req, res, 'checks')) {
+      return;
     }
 
     const clientIp = getClientIp(req);
@@ -696,16 +763,19 @@ app.post(
 
           let saved = false;
           try {
-            lastWorkspace = await applyCompetitorCheckResult({
-              competitor: {
-                ...comp,
-                lastCheckedAt: checkTimestamp,
-                lastError: null,
-                unstableWarning: unstable ? UNSTABLE_SOURCE_WARNING : null,
+            lastWorkspace = await applyCompetitorCheckResult(
+              {
+                competitor: {
+                  ...comp,
+                  lastCheckedAt: checkTimestamp,
+                  lastError: null,
+                  unstableWarning: unstable ? UNSTABLE_SOURCE_WARNING : null,
+                },
+                snapshot: nextSnapshot,
+                changes: detectedChanges,
               },
-              snapshot: nextSnapshot,
-              changes: detectedChanges,
-            });
+              { demo: false }
+            );
             saved = true;
           } catch {
             // Keep streaming; the final done event still carries the last good workspace.
@@ -732,13 +802,16 @@ app.post(
         } catch (err) {
           const error = toSafeScrapeError(err);
           try {
-            lastWorkspace = await applyCompetitorCheckResult({
-              competitor: {
-                ...comp,
-                lastCheckedAt: nowIso,
-                lastError: error,
+            lastWorkspace = await applyCompetitorCheckResult(
+              {
+                competitor: {
+                  ...comp,
+                  lastCheckedAt: nowIso,
+                  lastError: error,
+                },
               },
-            });
+              { demo: false }
+            );
           } catch {
             // Keep streaming even if the persistence layer is unavailable.
           }
@@ -801,7 +874,8 @@ app.post(
       return;
     }
 
-    const workspace = await getActiveWorkspace();
+    const demo = isDemoRequest(req);
+    const workspace = await getWorkspaceForMode(demo);
     const highConfidenceChanges = workspace.changes.filter((c) => !c.lowConfidence);
     const latestDate = highConfidenceChanges[0]?.date.slice(0, 10);
     const relevantChanges = latestDate
@@ -811,25 +885,20 @@ app.post(
     if (workspace.isDemo) {
       res.locals.logCompetitor = 'demo-workspace';
       const summary = buildDemoDigestSummary(workspace.profile, relevantChanges);
-      const updated = await saveDigest({
-        summary,
-        generatedAt: new Date().toISOString(),
-        changeCount: relevantChanges.length,
-      });
+      const updated = await saveDigest(
+        {
+          summary,
+          generatedAt: new Date().toISOString(),
+          changeCount: relevantChanges.length,
+        },
+        { demo: true }
+      );
       res.json({ workspace: withWorkspaceMeta(updated) });
       return;
     }
 
-    const configuredPasscode = getConfiguredPasscode();
-    if (configuredPasscode) {
-      const provided = extractPasscodeFromRequest(req);
-      if (!isValidAdminPasscode(provided, configuredPasscode)) {
-        res.status(401).json({
-          error: 'Passcode required for live digest generation.',
-          passcodeRequired: true,
-        });
-        return;
-      }
+    if (!requireLiveAdminPasscode(req, res, 'digest generation')) {
+      return;
     }
 
     const clientIp = getClientIp(req);
@@ -842,15 +911,27 @@ app.post(
       return;
     }
 
+    const maxDailyDigests = getMaxDailyDigests();
+    const dailyCap = await tryConsumeDailyLiveDigests(1, maxDailyDigests);
+    if (!dailyCap.allowed) {
+      res.status(429).json({
+        error: `Daily live digest limit reached (${dailyCap.limit} per day). Try again tomorrow or switch to Demo Mode.`,
+      });
+      return;
+    }
+
     res.locals.logCompetitor = sanitizePlainText(workspace.profile.name || 'live-workspace', 60);
 
     try {
       const summary = await generateDigestFromChanges(workspace.profile, relevantChanges);
-      const updated = await saveDigest({
-        summary,
-        generatedAt: new Date().toISOString(),
-        changeCount: relevantChanges.length,
-      });
+      const updated = await saveDigest(
+        {
+          summary,
+          generatedAt: new Date().toISOString(),
+          changeCount: relevantChanges.length,
+        },
+        { demo: false }
+      );
       res.json({ workspace: withWorkspaceMeta(updated) });
     } catch (err) {
       const message =
@@ -872,16 +953,8 @@ app.post(
       return;
     }
 
-    const configuredPasscode = getConfiguredPasscode();
-    if (configuredPasscode) {
-      const provided = extractPasscodeFromRequest(req);
-      if (!isValidAdminPasscode(provided, configuredPasscode)) {
-        res.status(401).json({
-          error: 'Passcode required to reset live data.',
-          passcodeRequired: true,
-        });
-        return;
-      }
+    if (!requireLiveAdminPasscode(req, res, 'data reset')) {
+      return;
     }
 
     const clientIp = getClientIp(req);
@@ -896,7 +969,8 @@ app.post(
     }
 
     res.locals.logCompetitor = 'reset-live';
-    const updated = await resetLiveData();
+    await resetLiveData();
+    const updated = await getWorkspaceForMode(isDemoRequest(req));
     res.json({ workspace: withWorkspaceMeta(updated) });
   })
 );
