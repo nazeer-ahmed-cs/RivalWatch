@@ -1,0 +1,6 @@
+{
+  "name": "RivalWatch",
+  "description": "Competitor price and menu watcher for restaurants powered by Olostep and Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
