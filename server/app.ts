@@ -287,9 +287,17 @@ const DemoModeSchema = z
   })
   .strict();
 
+const UidSchema = z
+  .string()
+  .trim()
+  .min(1, 'uid cannot be empty.')
+  .max(64, 'uid must be 64 characters or fewer.')
+  .regex(/^[A-Za-z0-9_-]+$/, 'uid may only contain letters, digits, hyphens, and underscores.');
+
 const SetupCompetitorSchema = z
   .object({
     id: z.string().trim().min(1).max(100).optional(),
+    uid: UidSchema.optional(),
     name: z
       .string()
       .refine((v) => !/[\x00-\x1F\x7F]/.test(v), 'Competitor name contains invalid characters.')
@@ -301,11 +309,19 @@ const SetupCompetitorSchema = z
       .transform((v) => stripControlChars(v).trim())
       .refine((v) => v.length >= 1, 'Each competitor needs an https:// URL.')
       .refine((v) => v.length < 300, 'Competitor URL must be under 300 characters.'),
+    presetDomain: z
+      .string()
+      .trim()
+      .min(1)
+      .max(120)
+      .regex(/^[A-Za-z0-9.-]+$/, 'Preset domain contains invalid characters.')
+      .optional(),
   })
   .strict();
 
 const SetupSchema = z
   .object({
+    uid: UidSchema.optional(),
     profile: z
       .object({
         name: z

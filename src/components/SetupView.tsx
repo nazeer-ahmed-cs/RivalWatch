@@ -354,11 +354,17 @@ export function SetupView({
     }
     const targetNonEmptyIndex = nonEmptyRows.indexOf(row);
 
+    const payloadCompetitors = nonEmptyRows.map((r) => ({
+      ...(r.id ? { id: r.id } : {}),
+      name: r.name.trim(),
+      url: r.url.trim(),
+    }));
+
     setCheckingRowIndex(index);
     try {
       await onCheckSingleAfterSave(
         { name: brandName.trim() },
-        nonEmptyRows,
+        payloadCompetitors,
         targetNonEmptyIndex
       );
       if (row.id) {
@@ -394,9 +400,15 @@ export function SetupView({
       return;
     }
 
+    const payloadCompetitors = nonEmptyRows.map((r) => ({
+      ...(r.id ? { id: r.id } : {}),
+      name: r.name.trim(),
+      url: r.url.trim(),
+    }));
+
     setSaveLoading(true);
     try {
-      await onSaveSetup({ name: brandName.trim() }, nonEmptyRows);
+      await onSaveSetup({ name: brandName.trim() }, payloadCompetitors);
       setSaveSuccess('Watchlist saved. Click Check now on any competitor or go to Dashboard.');
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save setup.');

@@ -316,3 +316,92 @@ test('POST /api/reset-live enforces ADMIN_PASSCODE, rate limit, POST-only, and p
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/setup accepts optional uid and presetDomain while still rejecting unknown keys', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-setup-test-'));
+  const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
+  process.env.RIVALWATCH_DATA_DIR = tmpDir;
+
+  try {
+    await setDemoMode(false);
+
+    await withTestServer(async (baseUrl) => {
+      // 1. Valid payload carrying uid (on both top-level and competitor) + presetDomain
+      const okRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: 'setup_req_1',
+          profile: { name: 'Amina Lawn Studio' },
+          competitors: [
+            {
+              uid: 'row-1-1765500000',
+              name: 'Sapphire',
+              url: 'https://sapphireonline.pk/collections/sale',
+              presetDomain: 'sapphireonline.pk',
+            },
+            {
+              uid: 'comp-khaadi',
+              name: 'Khaadi',
+              url: 'https://pk.khaadi.com/sale',
+            },
+          ],
+        }),
+      });
+      assert.equal(okRes.status, 200);
+      const okBody = (await okRes.json()) as {
+        competitors: Array<Record<string, unknown>>;
+      };
+      assert.equal(okBody.competitors.length, 2);
+      assert.equal(typeof okBody.competitors[0].id, 'string');
+      assert.equal('uid' in okBody.competitors[0], false);
+      assert.equal('presetDomain' in okBody.competitors[0], false);
+
+      // 2. Unknown key "foo" on competitor is still rejected
+      const badCompKeyRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: { name: 'Amina Lawn Studio' },
+          competitors: [
+            {
+              uid: 'row-1',
+              name: 'Bareeze',
+              url: 'https://www.bareeze.com/sale',
+              foo: 'unexpected',
+            },
+          ],
+        }),
+      });
+      assert.equal(badCompKeyRes.status, 400);
+      const badCompBody = (await badCompKeyRes.json()) as { error?: string };
+      assert.match(badCompBody.error ?? '', /unrecognized key/i);
+
+      // 3. Unknown key "foo" on top-level body is still rejected
+      const badTopKeyRes = await fetch(`${baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile: { name: 'Amina Lawn Studio' },
+          competitors: [
+            {
+              name: 'Bareeze',
+              url: 'https://www.bareeze.com/sale',
+            },
+          ],
+          foo: true,
+        }),
+      });
+      assert.equal(badTopKeyRes.status, 400);
+      const badTopBody = (await badTopKeyRes.json()) as { error?: string };
+      assert.match(badTopBody.error ?? '', /unrecognized key/i);
+    });
+  } finally {
+    if (prevDataDir === undefined) {
+      delete process.env.RIVALWATCH_DATA_DIR;
+    } else {
+      process.env.RIVALWATCH_DATA_DIR = prevDataDir;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

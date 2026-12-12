@@ -216,10 +216,25 @@ export default function App() {
     profile: WorkspaceState['profile'],
     competitorsInput: Array<{ id?: string; name: string; url: string }>
   ): Promise<WorkspaceState> {
+    const cleanPayload = {
+      profile: { name: profile.name.trim() },
+      competitors: competitorsInput.map((item) => ({
+        ...(item.id ? { id: item.id } : {}),
+        name: item.name.trim(),
+        url: item.url.trim(),
+      })),
+    };
+    if (import.meta.env.DEV) {
+      console.debug('[setup] outgoing keys', {
+        topLevel: Object.keys(cleanPayload),
+        profile: Object.keys(cleanPayload.profile),
+        competitor: cleanPayload.competitors[0] ? Object.keys(cleanPayload.competitors[0]) : [],
+      });
+    }
     const res = await fetch('/api/setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile, competitors: competitorsInput }),
+      body: JSON.stringify(cleanPayload),
     });
     const data = await res.json();
     if (!res.ok) {
