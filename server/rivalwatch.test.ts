@@ -506,7 +506,7 @@ test('POST /api/setup requires passcode and keeps Demo Mode cookie-local', async
   }
 });
 
-test('live setup fails closed in production without ADMIN_PASSCODE while demo remains available', async () => {
+test('live setup remains available in production without ADMIN_PASSCODE', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-setup-prod-test-'));
   const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
   const prevPasscode = process.env.ADMIN_PASSCODE;
@@ -524,13 +524,17 @@ test('live setup fails closed in production without ADMIN_PASSCODE while demo re
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          profile: { name: 'Blocked Live' },
+          profile: { name: 'Open Live' },
           competitors: [{ name: 'Bareeze', url: 'https://www.bareeze.com/sale' }],
         }),
       });
-      assert.equal(setupRes.status, 503);
-      const setupBody = (await setupRes.json()) as { error?: string };
-      assert.match(setupBody.error ?? '', /ADMIN_PASSCODE/);
+      assert.equal(setupRes.status, 200);
+      const setupBody = (await setupRes.json()) as {
+        profile: { name: string };
+        isDemo: boolean;
+      };
+      assert.equal(setupBody.isDemo, false);
+      assert.equal(setupBody.profile.name, 'Open Live');
 
       const demoRes = await fetch(`${baseUrl}/api/demo-mode`, {
         method: 'POST',

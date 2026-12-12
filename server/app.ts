@@ -112,13 +112,6 @@ function requireLiveAdminPasscode(
 ): boolean {
   const configuredPasscode = getConfiguredPasscode();
   if (!configuredPasscode) {
-    if (isProductionRuntime()) {
-      res.status(503).json({
-        error:
-          'Live mode is disabled because ADMIN_PASSCODE is not configured on the server.',
-      });
-      return false;
-    }
     return true;
   }
 
