@@ -1,4 +1,5 @@
 import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { CheckNowResponse, CheckSnapshot, Competitor, PriceChange } from '../src/types.ts';
 import { diffSnapshots } from './diffEngine.ts';
 import { generateDigestFromChanges } from './gemini.ts';
@@ -17,23 +18,29 @@ export const app = express();
 
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/workspace', (_req, res) => {
-  res.json(getActiveWorkspace());
-});
+const asyncRoute =
+  (handler: (req: Request, res: Response) => Promise<void>) =>
+  (req: Request, res: Response, next: NextFunction) => {
+    handler(req, res).catch(next);
+  };
 
-app.post('/api/demo-mode', (req, res) => {
+app.get('/api/workspace', asyncRoute(async (_req, res) => {
+  res.json(await getActiveWorkspace());
+}));
+
+app.post('/api/demo-mode', asyncRoute(async (req, res) => {
   const enabled = Boolean(req.body?.enabled);
   const reset = Boolean(req.body?.reset);
 
   if (reset) {
-    res.json(resetDemoWorkspace());
+    res.json(await resetDemoWorkspace());
     return;
   }
 
-  res.json(setDemoMode(enabled));
-});
+  res.json(await setDemoMode(enabled));
+}));
 
-app.post('/api/setup', (req, res) => {
+app.post('/api/setup', asyncRoute(async (req, res) => {
   const profileRaw = req.body?.profile;
   const competitorsRaw = req.body?.competitors;
 
@@ -79,12 +86,12 @@ app.post('/api/setup', (req, res) => {
     });
   }
 
-  const updated = updateWorkspaceSetup({ name }, validatedCompetitors);
+  const updated = await updateWorkspaceSetup({ name }, validatedCompetitors);
   res.json(updated);
-});
+}));
 
-app.post('/api/scrape', async (req, res) => {
-  const workspace = getActiveWorkspace();
+app.post('/api/scrape', asyncRoute(async (req, res) => {
+  const workspace = await getActiveWorkspace();
   const targetCompetitorId =
     typeof req.body?.competitorId === 'string' ? req.body.competitorId : null;
 
@@ -145,7 +152,7 @@ app.post('/api/scrape', async (req, res) => {
       digestError = err instanceof Error ? err.message : 'Could not refresh digest.';
     }
 
-    const updated = appendCheckResults(updatedCompetitors, [], [], nextDigest);
+    const updated = await appendCheckResults(updatedCompetitors, [], [], nextDigest);
     res.json({ workspace: updated, results, digestError } satisfies CheckNowResponse);
     return;
   }
@@ -245,7 +252,7 @@ app.post('/api/scrape', async (req, res) => {
     }
   }
 
-  let updatedWorkspace = appendCheckResults(
+  let updatedWorkspace = await appendCheckResults(
     updatedCompetitors,
     newSnapshots,
     newChanges,
@@ -259,7 +266,7 @@ app.post('/api/scrape', async (req, res) => {
   if (anySucceeded) {
     try {
       const summary = await generateDigestFromChanges(updatedWorkspace.profile, newChanges);
-      updatedWorkspace = saveDigest({
+      updatedWorkspace = await saveDigest({
         summary,
         generatedAt: new Date().toISOString(),
         changeCount: newChanges.length,
@@ -274,10 +281,10 @@ app.post('/api/scrape', async (req, res) => {
     results,
     digestError,
   } satisfies CheckNowResponse);
-});
+}));
 
-app.post('/api/digest', async (_req, res) => {
-  const workspace = getActiveWorkspace();
+app.post('/api/digest', asyncRoute(async (_req, res) => {
+  const workspace = await getActiveWorkspace();
   try {
     const latestDate = workspace.changes[0]?.date.slice(0, 10);
     const relevantChanges = latestDate
@@ -285,7 +292,7 @@ app.post('/api/digest', async (_req, res) => {
       : workspace.changes;
 
     const summary = await generateDigestFromChanges(workspace.profile, relevantChanges);
-    const updated = saveDigest({
+    const updated = await saveDigest({
       summary,
       generatedAt: new Date().toISOString(),
       changeCount: relevantChanges.length,
@@ -295,6 +302,15 @@ app.post('/api/digest', async (_req, res) => {
     const message = err instanceof Error ? err.message : 'Failed to generate digest.';
     res.status(502).json({ error: message });
   }
+}));
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (res.headersSent) {
+    return;
+  }
+  const message =
+    err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+  res.status(500).json({ error: message });
 });
 
 export default app;

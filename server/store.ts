@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { get, put } from '@vercel/blob';
 import type {
   BrandProfile,
   CheckSnapshot,
@@ -13,10 +14,16 @@ import { buildDemoWorkspace } from './demoData.ts';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'rivalwatch.json');
 const STORE_VERSION = 2;
+const BLOB_PATH = 'rivalwatch/workspace.json';
 
-// Vercel's filesystem is read-only and ephemeral, so keep state in memory there.
+// Vercel's filesystem is read-only and ephemeral. Prefer a private Blob store,
+// fall back to per-instance memory when no Blob token is configured.
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
+const BLOB_TOKEN = process.env.BLOB_READ_WRITE_TOKEN?.trim();
+const USE_BLOB = Boolean(BLOB_TOKEN);
+
 let memoryStore: PersistedData | null = null;
+let lock: Promise<unknown> = Promise.resolve();
 
 interface PersistedData {
   version: number;
@@ -55,33 +62,83 @@ function createDefaultLiveWorkspace(): WorkspaceState {
   };
 }
 
+function createInitialStore(): PersistedData {
+  return {
+    version: STORE_VERSION,
+    demoMode: false,
+    live: createDefaultLiveWorkspace(),
+    demo: null,
+  };
+}
+
+function normalizeStore(parsed: Partial<PersistedData> | null | undefined): PersistedData {
+  if (!parsed || parsed.version !== STORE_VERSION) {
+    return createInitialStore();
+  }
+
+  return {
+    version: STORE_VERSION,
+    demoMode: Boolean(parsed.demoMode),
+    live: parsed.live ?? createDefaultLiveWorkspace(),
+    demo: parsed.demo ?? null,
+  };
+}
+
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 }
 
-function readStore(): PersistedData {
+async function readStoreFromBlob(): Promise<PersistedData> {
+  const result = await get(BLOB_PATH, {
+    access: 'private',
+    useCache: false,
+    token: BLOB_TOKEN,
+  });
+
+  if (!result) {
+    const initial = createInitialStore();
+    await writeStoreToBlob(initial);
+    return initial;
+  }
+
+  const text = await new Response(result.stream).text();
+  try {
+    return normalizeStore(JSON.parse(text) as Partial<PersistedData>);
+  } catch {
+    const initial = createInitialStore();
+    await writeStoreToBlob(initial);
+    return initial;
+  }
+}
+
+async function writeStoreToBlob(data: PersistedData): Promise<void> {
+  await put(BLOB_PATH, JSON.stringify(data), {
+    access: 'private',
+    addRandomSuffix: false,
+    allowOverwrite: true,
+    contentType: 'application/json',
+    cacheControlMaxAge: 60,
+    token: BLOB_TOKEN,
+  });
+}
+
+async function readStore(): Promise<PersistedData> {
+  if (USE_BLOB) {
+    return readStoreFromBlob();
+  }
+
   if (IS_SERVERLESS) {
     if (!memoryStore) {
-      memoryStore = {
-        version: STORE_VERSION,
-        demoMode: false,
-        live: createDefaultLiveWorkspace(),
-        demo: null,
-      };
+      memoryStore = createInitialStore();
     }
     return structuredClone(memoryStore);
   }
 
   ensureDataDir();
   if (!fs.existsSync(DATA_FILE)) {
-    const initial: PersistedData = {
-      version: STORE_VERSION,
-      demoMode: false,
-      live: createDefaultLiveWorkspace(),
-      demo: null,
-    };
+    const initial = createInitialStore();
     fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
@@ -90,33 +147,22 @@ function readStore(): PersistedData {
     const raw = fs.readFileSync(DATA_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<PersistedData>;
     if (parsed.version !== STORE_VERSION) {
-      const resetStore: PersistedData = {
-        version: STORE_VERSION,
-        demoMode: false,
-        live: createDefaultLiveWorkspace(),
-        demo: null,
-      };
+      const resetStore = createInitialStore();
       fs.writeFileSync(DATA_FILE, JSON.stringify(resetStore, null, 2), 'utf-8');
       return resetStore;
     }
-
-    return {
-      version: STORE_VERSION,
-      demoMode: Boolean(parsed.demoMode),
-      live: parsed.live ?? createDefaultLiveWorkspace(),
-      demo: parsed.demo ?? null,
-    };
+    return normalizeStore(parsed);
   } catch {
-    return {
-      version: STORE_VERSION,
-      demoMode: false,
-      live: createDefaultLiveWorkspace(),
-      demo: null,
-    };
+    return createInitialStore();
   }
 }
 
-function writeStore(data: PersistedData): void {
+async function writeStore(data: PersistedData): Promise<void> {
+  if (USE_BLOB) {
+    await writeStoreToBlob(data);
+    return;
+  }
+
   if (IS_SERVERLESS) {
     memoryStore = structuredClone(data);
     return;
@@ -126,73 +172,97 @@ function writeStore(data: PersistedData): void {
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
 }
 
-export function getActiveWorkspace(): WorkspaceState {
-  const store = readStore();
+function activeFromStore(store: PersistedData): WorkspaceState {
   if (store.demoMode) {
     if (!store.demo) {
       store.demo = buildDemoWorkspace();
-      writeStore(store);
     }
     return { ...store.demo, isDemo: true };
   }
   return { ...store.live, isDemo: false };
 }
 
-export function setDemoMode(enabled: boolean): WorkspaceState {
-  const store = readStore();
-  store.demoMode = enabled;
-  if (enabled && !store.demo) {
-    store.demo = buildDemoWorkspace();
-  }
-  writeStore(store);
-  return getActiveWorkspace();
+function withLock<T>(task: () => Promise<T>): Promise<T> {
+  const result = lock.then(task, task);
+  lock = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
 }
 
-export function resetDemoWorkspace(): WorkspaceState {
-  const store = readStore();
-  store.demo = buildDemoWorkspace();
-  store.demoMode = true;
-  writeStore(store);
-  return getActiveWorkspace();
+export function getActiveWorkspace(): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    if (store.demoMode && !store.demo) {
+      store.demo = buildDemoWorkspace();
+      await writeStore(store);
+    }
+    return activeFromStore(store);
+  });
+}
+
+export function setDemoMode(enabled: boolean): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    store.demoMode = enabled;
+    if (enabled && !store.demo) {
+      store.demo = buildDemoWorkspace();
+    }
+    await writeStore(store);
+    return activeFromStore(store);
+  });
+}
+
+export function resetDemoWorkspace(): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    store.demo = buildDemoWorkspace();
+    store.demoMode = true;
+    await writeStore(store);
+    return activeFromStore(store);
+  });
 }
 
 export function updateWorkspaceSetup(
   profile: BrandProfile,
   competitorsInput: Array<{ id?: string; name: string; url: string }>
-): WorkspaceState {
-  const store = readStore();
-  const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
-  const existingById = new Map(target.competitors.map((c) => [c.id, c]));
-  const nextCompetitors: Competitor[] = competitorsInput.map((item, idx) => {
-    const existing = item.id ? existingById.get(item.id) : undefined;
-    const id = existing?.id || `comp-${Date.now()}-${idx}`;
-    const compChanges = target.changes.filter((c) => c.competitorId === id);
-    return {
-      id,
-      name: item.name.trim(),
-      url: item.url.trim(),
-      lastCheckedAt: existing?.lastCheckedAt ?? null,
-      lastError: existing?.lastError ?? null,
-      changeCount: compChanges.length,
+    const existingById = new Map(target.competitors.map((c) => [c.id, c]));
+    const nextCompetitors: Competitor[] = competitorsInput.map((item, idx) => {
+      const existing = item.id ? existingById.get(item.id) : undefined;
+      const id = existing?.id || `comp-${Date.now()}-${idx}`;
+      const compChanges = target.changes.filter((c) => c.competitorId === id);
+      return {
+        id,
+        name: item.name.trim(),
+        url: item.url.trim(),
+        lastCheckedAt: existing?.lastCheckedAt ?? null,
+        lastError: existing?.lastError ?? null,
+        changeCount: compChanges.length,
+      };
+    });
+
+    const validIds = new Set(nextCompetitors.map((c) => c.id));
+    target.profile = {
+      name: profile.name.trim(),
     };
+    target.competitors = nextCompetitors;
+    target.snapshots = target.snapshots.filter((s) => validIds.has(s.competitorId));
+    target.changes = target.changes.filter((c) => validIds.has(c.competitorId));
+
+    if (store.demoMode) {
+      store.demo = target;
+    } else {
+      store.live = target;
+    }
+    await writeStore(store);
+    return activeFromStore(store);
   });
-
-  const validIds = new Set(nextCompetitors.map((c) => c.id));
-  target.profile = {
-    name: profile.name.trim(),
-  };
-  target.competitors = nextCompetitors;
-  target.snapshots = target.snapshots.filter((s) => validIds.has(s.competitorId));
-  target.changes = target.changes.filter((c) => validIds.has(c.competitorId));
-
-  if (store.demoMode) {
-    store.demo = target;
-  } else {
-    store.live = target;
-  }
-  writeStore(store);
-  return getActiveWorkspace();
 }
 
 export function appendCheckResults(
@@ -200,45 +270,49 @@ export function appendCheckResults(
   newSnapshots: CheckSnapshot[],
   newChanges: PriceChange[],
   digest: DigestReport | null
-): WorkspaceState {
-  const store = readStore();
-  const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
 
-  target.snapshots = [...target.snapshots, ...newSnapshots].sort((a, b) =>
-    a.capturedAt.localeCompare(b.capturedAt)
-  );
+    target.snapshots = [...target.snapshots, ...newSnapshots].sort((a, b) =>
+      a.capturedAt.localeCompare(b.capturedAt)
+    );
 
-  target.changes = [...newChanges, ...target.changes].sort((a, b) =>
-    b.date.localeCompare(a.date)
-  );
+    target.changes = [...newChanges, ...target.changes].sort((a, b) =>
+      b.date.localeCompare(a.date)
+    );
 
-  target.competitors = updatedCompetitors.map((comp) => ({
-    ...comp,
-    changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,
-  }));
+    target.competitors = updatedCompetitors.map((comp) => ({
+      ...comp,
+      changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,
+    }));
 
-  if (digest) {
-    target.digest = digest;
-  }
+    if (digest) {
+      target.digest = digest;
+    }
 
-  if (store.demoMode) {
-    store.demo = target;
-  } else {
-    store.live = target;
-  }
-  writeStore(store);
-  return getActiveWorkspace();
+    if (store.demoMode) {
+      store.demo = target;
+    } else {
+      store.live = target;
+    }
+    await writeStore(store);
+    return activeFromStore(store);
+  });
 }
 
-export function saveDigest(digest: DigestReport): WorkspaceState {
-  const store = readStore();
-  const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
-  target.digest = digest;
-  if (store.demoMode) {
-    store.demo = target;
-  } else {
-    store.live = target;
-  }
-  writeStore(store);
-  return getActiveWorkspace();
+export function saveDigest(digest: DigestReport): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+    target.digest = digest;
+    if (store.demoMode) {
+      store.demo = target;
+    } else {
+      store.live = target;
+    }
+    await writeStore(store);
+    return activeFromStore(store);
+  });
 }
