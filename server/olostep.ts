@@ -338,6 +338,64 @@ export function normalizeExtractedProducts(
   return normalized;
 }
 
+const SCRAPE_WAIT_ATTEMPTS_MS = [3000, 5000];
+
+async function runOlostepScrape(
+  url: string,
+  apiKey: string,
+  waitBeforeScraping: number,
+  signal: AbortSignal
+): Promise<ProductItem[]> {
+  const response = await fetch(OLOSTEP_SCRAPES_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      url_to_scrape: url,
+      formats: ['json'],
+      wait_before_scraping: waitBeforeScraping,
+      llm_extract: {
+        prompt:
+          'Return JSON with a products array. For each product include exactly these keys: name, product_url, image_url (absolute URL of the product photo, or null), current_price (number), original_price (number or null), currency (e.g. USD, GBP, PKR), discount_percent (number or null), category. Use null if not shown. Do not convert currencies.',
+      },
+    }),
+    signal,
+  });
+
+  const data = (await response.json().catch(() => ({}))) as OlostepScrapeResponse;
+
+  if (!response.ok) {
+    const detail = data.message || data.error || `HTTP ${response.status}`;
+    throw new Error(`Olostep scrape failed (${detail})`);
+  }
+
+  let jsonContent: string | Record<string, unknown> | null = data.result?.json_content ?? null;
+
+  if (!jsonContent && data.result?.json_hosted_url) {
+    const hostedCheck = validatePublicHttpUrl(data.result.json_hosted_url);
+    if (hostedCheck.valid) {
+      const hostedRes = await fetch(hostedCheck.url, { signal });
+      if (hostedRes.ok) {
+        jsonContent = await hostedRes.text();
+      }
+    }
+  }
+
+  if (!jsonContent) {
+    throw new Error(
+      'Olostep returned no structured JSON for this page. Verify the sale or new-arrivals URL loads publicly.'
+    );
+  }
+
+  try {
+    return normalizeExtractedProducts(jsonContent, url);
+  } catch {
+    throw new Error('Could not parse Olostep json_content into usable product records.');
+  }
+}
+
 export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
   products: ProductItem[];
 }> {
@@ -351,63 +409,22 @@ export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
   const timeout = setTimeout(() => controller.abort(), 55_000);
 
   try {
-    const response = await fetch(OLOSTEP_SCRAPES_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        url_to_scrape: checked.url,
-        formats: ['json'],
-        wait_before_scraping: 5000,
-        llm_extract: {
-          prompt:
-            'Return JSON with a products array. For each product include exactly these keys: name, product_url, image_url (absolute URL of the product photo, or null), current_price (number), original_price (number or null), currency (e.g. USD, GBP, PKR), discount_percent (number or null), category. Use null if not shown. Do not convert currencies.',
-        },
-      }),
-      signal: controller.signal,
-    });
+    for (let attempt = 0; attempt < SCRAPE_WAIT_ATTEMPTS_MS.length; attempt++) {
+      const products = await runOlostepScrape(
+        checked.url,
+        apiKey,
+        SCRAPE_WAIT_ATTEMPTS_MS[attempt],
+        controller.signal
+      );
 
-    const data = (await response.json().catch(() => ({}))) as OlostepScrapeResponse;
-
-    if (!response.ok) {
-      const detail = data.message || data.error || `HTTP ${response.status}`;
-      throw new Error(`Olostep scrape failed (${detail})`);
-    }
-
-    let jsonContent: string | Record<string, unknown> | null = data.result?.json_content ?? null;
-
-    if (!jsonContent && data.result?.json_hosted_url) {
-      const hostedCheck = validatePublicHttpUrl(data.result.json_hosted_url);
-      if (hostedCheck.valid) {
-        const hostedRes = await fetch(hostedCheck.url, { signal: controller.signal });
-        if (hostedRes.ok) {
-          jsonContent = await hostedRes.text();
-        }
+      if (products.length > 0) {
+        return { products };
       }
     }
 
-    if (!jsonContent) {
-      throw new Error(
-        'Olostep returned no structured JSON for this page. Verify the sale or new-arrivals URL loads publicly.'
-      );
-    }
-
-    let products: ProductItem[];
-    try {
-      products = normalizeExtractedProducts(jsonContent, checked.url);
-    } catch {
-      throw new Error('Could not parse Olostep json_content into usable product records.');
-    }
-
-    if (products.length === 0) {
-      throw new Error(
-        'No usable product records were found on this page. Try a direct collection, sale, or new-arrivals URL.'
-      );
-    }
-
-    return { products };
+    throw new Error(
+      'No usable product records were found on this page. Try a direct collection, sale, or new-arrivals URL.'
+    );
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('Scrape request timed out after 55 seconds.');
