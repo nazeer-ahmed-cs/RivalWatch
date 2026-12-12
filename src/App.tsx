@@ -536,6 +536,10 @@ export default function App() {
           </span>
           <span>Competitive fashion intelligence, distilled into plain English.</span>
         </div>
+        <p className="mx-auto mt-2 max-w-6xl px-4 text-center text-[11px] leading-relaxed text-stone-400 sm:px-6">
+          RivalWatch tracks publicly available pages. Not affiliated with any brand shown. Brand
+          names belong to their owners.
+        </p>
       </footer>
 
       <ProductSnapshotModal

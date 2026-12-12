@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, RefreshCw, Sparkles, Tag, TrendingDown } from 'lucide-react';
 import { motion } from 'motion/react';
-import type { CheckSnapshot, PriceChange, WorkspaceState } from '../types';
-import { brandCover, brandMonogram } from '../utils/imagery';
+import type { CheckSnapshot, Competitor, PriceChange, WorkspaceState } from '../types';
+import { brandCover } from '../utils/imagery';
 import { AnimatedNumber, EASE } from './motion';
 
 interface DashboardHeroProps {
@@ -10,6 +10,19 @@ interface DashboardHeroProps {
   onEditWatchlist: () => void;
   isChecking: boolean;
 }
+
+interface HeroCard {
+  key: string;
+  image: string;
+  href: string | null;
+  alt: string;
+  brandName: string | null;
+  productName: string | null;
+  rotate: number;
+  illustrative: boolean;
+}
+
+const CARD_ROTATIONS = [-5, 3, -2] as const;
 
 function latestSnapshotFor(snapshots: CheckSnapshot[], competitorId: string) {
   return snapshots
@@ -34,6 +47,53 @@ function changeLabel(change: PriceChange): string {
     default:
       return change.product;
   }
+}
+
+function buildLiveCards(competitors: Competitor[], snapshots: CheckSnapshot[]): HeroCard[] {
+  const cards: HeroCard[] = [];
+
+  for (const comp of competitors) {
+    const latest = latestSnapshotFor(snapshots, comp.id);
+    if (!latest) continue;
+
+    for (const product of latest.products) {
+      if (!product.imageUrl) continue;
+
+      cards.push({
+        key: `${comp.id}:${product.productUrl ?? product.name}:${cards.length}`,
+        image: product.imageUrl,
+        href: product.productUrl ?? comp.url,
+        alt: `${comp.name} — ${product.name}`,
+        brandName: comp.name,
+        productName: product.name,
+        rotate: CARD_ROTATIONS[cards.length % CARD_ROTATIONS.length],
+        illustrative: false,
+      });
+
+      if (cards.length === 3) return cards;
+    }
+  }
+
+  return cards;
+}
+
+function buildIllustrativeCards(competitors: Competitor[]): HeroCard[] {
+  return competitors.slice(0, 3).map((comp, idx) => ({
+    key: `illustrative-${comp.id}`,
+    image: brandCover(comp.name, 460, 560),
+    href: null,
+    alt: 'Illustrative fashion image',
+    brandName: null,
+    productName: null,
+    rotate: CARD_ROTATIONS[idx],
+    illustrative: true,
+  }));
+}
+
+function cardPosition(index: number): string {
+  if (index === 0) return 'left-0 top-6 z-10';
+  if (index === 1) return 'left-1/2 top-0 z-20 -translate-x-1/2';
+  return 'right-0 top-12 z-0';
 }
 
 export function DashboardHero({
@@ -75,11 +135,9 @@ export function DashboardHero({
     { label: 'Peak markdown', value: maxDiscount, suffix: '%' },
   ];
 
-  const collage = competitors.slice(0, 3).map((comp, idx) => ({
-    comp,
-    image: brandCover(comp.name, 460, 560),
-    rotate: idx === 0 ? -5 : idx === 1 ? 3 : -2,
-  }));
+  const liveCards = buildLiveCards(competitors, snapshots);
+  const illustrative = liveCards.length === 0;
+  const cards = illustrative ? buildIllustrativeCards(competitors) : liveCards;
 
   const tickerItems = changes.slice(0, 8);
 
@@ -168,42 +226,69 @@ export function DashboardHero({
           </div>
 
           <div className="relative hidden h-72 lg:block">
-            {collage.map((item, idx) => (
-              <motion.a
-                key={item.comp.id}
-                href={item.comp.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                initial={{ opacity: 0, y: 30, rotate: item.rotate * 2 }}
-                animate={{ opacity: 1, y: 0, rotate: item.rotate }}
-                transition={{ delay: 0.2 + idx * 0.12, duration: 0.7, ease: EASE }}
-                whileHover={{ y: -8, rotate: 0, zIndex: 20 }}
-                className={`absolute w-40 overflow-hidden rounded-2xl border-4 border-white shadow-lift ${
-                  idx === 0
-                    ? 'left-0 top-6 z-10'
-                    : idx === 1
-                      ? 'left-1/2 top-0 z-20 -translate-x-1/2'
-                      : 'right-0 top-12 z-0'
-                }`}
-              >
-                <img
-                  src={item.image}
-                  alt={`${item.comp.name} fashion collection`}
-                  loading="lazy"
-                  className="h-52 w-full object-cover"
-                />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-stone-950/80 to-transparent p-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="grid h-5 w-5 place-items-center rounded-md bg-white/90 text-[9px] font-bold text-[#881337]">
-                      {brandMonogram(item.comp.name)}
-                    </span>
-                    <span className="truncate text-[11px] font-semibold text-white">
-                      {item.comp.name}
-                    </span>
-                  </div>
-                </div>
-              </motion.a>
-            ))}
+            {cards.map((card, idx) => {
+              const className = `absolute w-40 overflow-hidden rounded-2xl border-4 border-white shadow-lift ${cardPosition(idx)}`;
+
+              const inner = (
+                <>
+                  <img
+                    src={card.image}
+                    alt={card.alt}
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="h-52 w-full object-cover"
+                  />
+                  {!card.illustrative && card.brandName && card.productName && (
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-stone-950/85 via-stone-950/40 to-transparent p-2.5">
+                      <p className="truncate text-[9px] font-semibold uppercase tracking-[0.14em] text-white/70">
+                        {card.brandName}
+                      </p>
+                      <p className="mt-0.5 line-clamp-1 text-[11px] font-semibold text-white">
+                        {card.productName}
+                      </p>
+                    </div>
+                  )}
+                </>
+              );
+
+              if (card.href) {
+                return (
+                  <motion.a
+                    key={card.key}
+                    href={card.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    initial={{ opacity: 0, y: 30, rotate: card.rotate * 2 }}
+                    animate={{ opacity: 1, y: 0, rotate: card.rotate }}
+                    transition={{ delay: 0.2 + idx * 0.12, duration: 0.7, ease: EASE }}
+                    whileHover={{ y: -8, rotate: 0, zIndex: 20 }}
+                    className={className}
+                  >
+                    {inner}
+                  </motion.a>
+                );
+              }
+
+              return (
+                <motion.div
+                  key={card.key}
+                  initial={{ opacity: 0, y: 30, rotate: card.rotate * 2 }}
+                  animate={{ opacity: 1, y: 0, rotate: card.rotate }}
+                  transition={{ delay: 0.2 + idx * 0.12, duration: 0.7, ease: EASE }}
+                  whileHover={{ y: -8, rotate: 0, zIndex: 20 }}
+                  className={className}
+                >
+                  {inner}
+                </motion.div>
+              );
+            })}
+
+            {illustrative && (
+              <span className="pointer-events-none absolute inset-x-0 bottom-0 z-30 mx-auto w-fit rounded-full border border-white/70 bg-white/85 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-stone-500 shadow-sm backdrop-blur">
+                Illustrative images
+              </span>
+            )}
           </div>
         </div>
       </motion.section>

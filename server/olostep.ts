@@ -176,6 +176,40 @@ function normalizeProductUrl(rawUrl: unknown, pageUrl: string): string | null {
   }
 }
 
+function normalizeImageUrl(rawImage: unknown, pageUrl: string): string | null {
+  if (typeof rawImage === 'string') {
+    const trimmed = rawImage.trim();
+    if (!trimmed) return null;
+    try {
+      const resolved = new URL(trimmed, pageUrl);
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+        return null;
+      }
+      return resolved.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  if (Array.isArray(rawImage)) {
+    for (const entry of rawImage) {
+      const normalized = normalizeImageUrl(entry, pageUrl);
+      if (normalized) return normalized;
+    }
+    return null;
+  }
+
+  if (rawImage && typeof rawImage === 'object') {
+    const record = rawImage as Record<string, unknown>;
+    return normalizeImageUrl(
+      record.image_url ?? record.imageUrl ?? record.url ?? record.src,
+      pageUrl
+    );
+  }
+
+  return null;
+}
+
 export function normalizeExtractedProducts(
   rawContent: string | Record<string, unknown> | unknown[],
   pageUrl: string
@@ -225,6 +259,15 @@ export function normalizeExtractedProducts(
 
     const productUrl = normalizeProductUrl(
       record.product_url ?? record.url ?? record.link ?? record.href,
+      pageUrl
+    );
+
+    const imageUrl = normalizeImageUrl(
+      record.image_url ??
+        record.imageUrl ??
+        record.image ??
+        record.thumbnail_url ??
+        record.thumbnail,
       pageUrl
     );
 
@@ -283,6 +326,7 @@ export function normalizeExtractedProducts(
     normalized.push({
       name,
       productUrl,
+      imageUrl,
       currentPrice,
       originalPrice,
       currency,
@@ -319,7 +363,7 @@ export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
         wait_before_scraping: 5000,
         llm_extract: {
           prompt:
-            'Return JSON with a products array. For each product include exactly these keys: name, product_url, current_price (number), original_price (number or null), currency (e.g. USD, GBP, PKR), discount_percent (number or null), category. Use null if not shown. Do not convert currencies.',
+            'Return JSON with a products array. For each product include exactly these keys: name, product_url, image_url (absolute URL of the product photo, or null), current_price (number), original_price (number or null), currency (e.g. USD, GBP, PKR), discount_percent (number or null), category. Use null if not shown. Do not convert currencies.',
         },
       }),
       signal: controller.signal,

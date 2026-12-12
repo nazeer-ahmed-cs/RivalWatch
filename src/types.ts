@@ -9,6 +9,7 @@ export type ChangeType =
 export interface ProductItem {
   name: string;
   productUrl: string | null;
+  imageUrl?: string | null;
   currentPrice: number | null;
   originalPrice: number | null;
   currency: string | null;
