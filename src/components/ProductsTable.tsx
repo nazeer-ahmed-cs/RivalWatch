@@ -3,8 +3,8 @@ import { motion } from 'motion/react';
 import type { PkrDisplayOptions, ProductItem } from '../types';
 import {
   PKR_ESTIMATE_FOOTNOTE,
-  displayUrl,
   formatCurrencyPrice,
+  getDisplayUrl,
   safeHttpsUrl,
 } from '../utils/format';
 import { productImage } from '../utils/imagery';
@@ -52,7 +52,7 @@ export function ProductsTable({ products, competitorUrl, pkrDisplay }: ProductsT
               );
               const hasOriginal =
                 product.originalPrice !== null && product.originalPrice !== undefined;
-              const safeProductHref = displayUrl(competitorUrl, product.productUrl);
+              const safeProductHref = getDisplayUrl(competitorUrl, product.productUrl);
               const fallbackThumb = productImage(product.name, product.category, 120, 150);
               const safeProductThumb = safeHttpsUrl(product.imageUrl) ?? fallbackThumb;
 

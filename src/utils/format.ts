@@ -104,33 +104,60 @@ export function safeHttpsUrl(rawUrl: string | null | undefined): string | null {
   }
 }
 
-export function displayUrl(
+function isGinkgoHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'ginkgoretail.net' || lower.endsWith('.ginkgoretail.net');
+}
+
+export function getDisplayUrl(
   competitorPageUrl: string | null | undefined,
   productUrl: string | null | undefined
 ): string | null {
   const safeComp = safeHttpsUrl(competitorPageUrl);
-  const safeProd = safeHttpsUrl(productUrl);
-  if (!safeComp || !safeProd) return null;
+  if (!safeComp) return null;
 
   let parsedCompetitor: URL;
-  let parsedProduct: URL;
   try {
     parsedCompetitor = new URL(safeComp);
-    parsedProduct = new URL(safeProd);
   } catch {
     return null;
+  }
+
+  const competitorFallback = isGinkgoHost(parsedCompetitor.hostname)
+    ? null
+    : parsedCompetitor.toString();
+
+  const safeProd = safeHttpsUrl(productUrl);
+  if (!safeProd) {
+    return competitorFallback;
+  }
+
+  let parsedProduct: URL;
+  try {
+    parsedProduct = new URL(safeProd);
+  } catch {
+    return competitorFallback;
   }
 
   if (parsedProduct.hostname.toLowerCase() === parsedCompetitor.hostname.toLowerCase()) {
+    if (isGinkgoHost(parsedProduct.hostname)) {
+      return competitorFallback;
+    }
     return parsedProduct.toString();
   }
 
+  if (!parsedProduct.pathname || parsedProduct.pathname === '/') {
+    return competitorFallback;
+  }
+
   try {
-    const pathWithQuery = `${parsedProduct.pathname}${parsedProduct.search}${parsedProduct.hash}`;
-    const rebuilt = new URL(pathWithQuery, parsedCompetitor.origin);
-    return rebuilt.protocol === 'https:' ? rebuilt.toString() : null;
+    const rebuilt = new URL(parsedProduct.pathname, parsedCompetitor.origin);
+    if (rebuilt.protocol !== 'https:' || isGinkgoHost(rebuilt.hostname)) {
+      return competitorFallback;
+    }
+    return rebuilt.toString();
   } catch {
-    return null;
+    return competitorFallback;
   }
 }
 
