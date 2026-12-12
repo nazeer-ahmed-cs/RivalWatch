@@ -11,6 +11,7 @@ import type {
   CheckNowResponse,
   CheckSnapshot,
   Competitor,
+  CompetitorCheckState,
   ExchangeRateInputs,
   PkrDisplayOptions,
   WorkspaceState,
@@ -48,6 +49,11 @@ export default function App() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [isChecking, setIsChecking] = useState(false);
   const [isRefreshingDigest, setIsRefreshingDigest] = useState(false);
+  const [digestError, setDigestError] = useState<string | null>(null);
+  const [checkStates, setCheckStates] = useState<Record<string, CompetitorCheckState>>({});
+  const [checkProgress, setCheckProgress] = useState({ completed: 0, total: 0 });
+  const [checkStartedAt, setCheckStartedAt] = useState<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [inspectingCompetitor, setInspectingCompetitor] = useState<Competitor | null>(null);
   const [bannerMessage, setBannerMessage] = useState<{
@@ -103,6 +109,18 @@ export default function App() {
     }, 45_000);
     return () => window.clearInterval(timer);
   }, [autoRefresh]);
+
+  useEffect(() => {
+    if (checkStartedAt === null) {
+      setElapsedSeconds(0);
+      return;
+    }
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - checkStartedAt) / 1000)));
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [checkStartedAt]);
 
   async function refreshWorkspaceSilently() {
     try {
@@ -224,7 +242,132 @@ export default function App() {
     setPasscodeModalOpen(true);
   }
 
+  async function consumeScrapeStream(
+    res: Response,
+    total: number
+  ): Promise<{
+    results: CheckNowResponse['results'];
+    workspace: WorkspaceState | null;
+  }> {
+    const reader = res.body?.getReader();
+    if (!reader) {
+      throw new Error('This browser cannot stream check progress.');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let results: CheckNowResponse['results'] = [];
+    let latestWorkspace: WorkspaceState | null = null;
+    let sawDone = false;
+
+    const handleEvent = (event: unknown) => {
+      if (!event || typeof event !== 'object') return;
+      const payload = event as Record<string, unknown>;
+
+      if (payload.type === 'progress' && typeof payload.competitorId === 'string') {
+        const phase = payload.phase === 'extracting' ? 'extracting' : 'scraping';
+        setCheckStates((prev) => ({
+          ...prev,
+          [payload.competitorId as string]: { status: phase },
+        }));
+        return;
+      }
+
+      if (payload.type === 'competitor' && payload.result) {
+        const result = payload.result as CheckNowResponse['results'][number];
+        results = [
+          ...results.filter((item) => item.competitorId !== result.competitorId),
+          result,
+        ];
+        setCheckProgress({ completed: results.length, total });
+        setCheckStates((prev) => ({
+          ...prev,
+          [result.competitorId]: {
+            status: result.ok ? 'saved' : 'error',
+            message: result.error,
+          },
+        }));
+        if (payload.workspace) {
+          latestWorkspace = payload.workspace as WorkspaceState;
+          setWorkspace(latestWorkspace);
+        }
+        return;
+      }
+
+      if (payload.type === 'done') {
+        sawDone = true;
+        if (payload.workspace) {
+          latestWorkspace = payload.workspace as WorkspaceState;
+          setWorkspace(latestWorkspace);
+        }
+        if (Array.isArray(payload.results)) {
+          results = payload.results as CheckNowResponse['results'];
+          setCheckProgress({ completed: results.length, total });
+          setCheckStates((prev) => {
+            const next = { ...prev };
+            for (const result of results) {
+              next[result.competitorId] = {
+                status: result.ok ? 'saved' : 'error',
+                message: result.error,
+              };
+            }
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (payload.type === 'error') {
+        throw new Error(
+          typeof payload.error === 'string' ? payload.error : 'Check failed. Please try again.'
+        );
+      }
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let newlineIndex = buffer.indexOf('\n');
+        while (newlineIndex !== -1) {
+          const line = buffer.slice(0, newlineIndex).trim();
+          buffer = buffer.slice(newlineIndex + 1);
+          if (line) {
+            let event: unknown = null;
+            try {
+              event = JSON.parse(line);
+            } catch {
+              event = null;
+            }
+            handleEvent(event);
+          }
+          newlineIndex = buffer.indexOf('\n');
+        }
+      }
+      buffer += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (buffer.trim()) {
+      try {
+        handleEvent(JSON.parse(buffer));
+      } catch {
+        // Ignore a trailing partial line.
+      }
+    }
+
+    if (!sawDone) {
+      throw new Error('Check was interrupted. Partial results were kept.');
+    }
+
+    return { results, workspace: latestWorkspace };
+  }
+
   async function handleCheckNow(competitorId?: string, passcodeOverride?: string) {
+    if (isChecking) return;
     if (!workspace || workspace.competitors.length === 0) {
       setActiveTab('setup');
       return;
@@ -236,10 +379,31 @@ export default function App() {
       return;
     }
 
+    const targets = competitorId
+      ? workspace.competitors.filter((comp) => comp.id === competitorId)
+      : workspace.competitors;
+    if (targets.length === 0) {
+      setActiveTab('setup');
+      return;
+    }
+
     setIsChecking(true);
     setBannerMessage(null);
+    setDigestError(null);
+    setCheckStates(
+      Object.fromEntries(
+        targets.map((comp) => [comp.id, { status: 'queued' as const }])
+      )
+    );
+    setCheckProgress({ completed: 0, total: targets.length });
+    setCheckStartedAt(Date.now());
+    setElapsedSeconds(0);
+
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/x-ndjson',
+      };
       if (!workspace.isDemo && activePasscode) {
         headers['X-Admin-Passcode'] = activePasscode;
       }
@@ -249,45 +413,81 @@ export default function App() {
         headers,
         body: JSON.stringify(competitorId ? { competitorId } : {}),
       });
-      const data = (await res.json()) as CheckNowResponse & {
-        error?: string;
-        passcodeRequired?: boolean;
-      };
-      if (res.status === 401 && data.passcodeRequired && !workspace.isDemo) {
-        setAdminPasscode('');
-        promptForPasscode(
-          { type: 'scrape', competitorId },
-          activePasscode ? 'Incorrect passcode. Please try again.' : undefined
-        );
-        return;
-      }
-      if (!res.ok) {
+      const contentType = res.headers.get('content-type') ?? '';
+
+      if (res.status === 401) {
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          passcodeRequired?: boolean;
+        };
+        if (data.passcodeRequired && !workspace.isDemo) {
+          setAdminPasscode('');
+          promptForPasscode(
+            { type: 'scrape', competitorId },
+            activePasscode ? 'Incorrect passcode. Please try again.' : undefined
+          );
+          return;
+        }
         throw new Error(data.error || 'Check failed.');
       }
 
-      setWorkspace(data.workspace);
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || 'Check failed.');
+      }
 
-      const failedCount = data.results.filter((r) => !r.ok).length;
-      const totalProducts = data.results.reduce((sum, r) => sum + r.productsExtracted, 0);
-      const totalChanges = data.results.reduce((sum, r) => sum + r.changesDetected, 0);
+      let finalWorkspace: WorkspaceState | null = null;
+      let results: CheckNowResponse['results'] = [];
 
-      if (data.digestError) {
-        setBannerMessage({
-          type: 'error',
-          text: `Extracted ${totalProducts} product(s), but digest failed: ${data.digestError}`,
+      if (contentType.includes('application/x-ndjson') && res.body) {
+        const streamed = await consumeScrapeStream(res, targets.length);
+        finalWorkspace = streamed.workspace;
+        results = streamed.results;
+      } else {
+        const data = (await res.json()) as CheckNowResponse & { error?: string };
+        finalWorkspace = data.workspace;
+        results = data.results ?? [];
+        setWorkspace(data.workspace);
+        setCheckProgress({ completed: results.length, total: targets.length });
+        setCheckStates((prev) => {
+          const next = { ...prev };
+          for (const result of results) {
+            next[result.competitorId] = {
+              status: result.ok ? 'saved' : 'error',
+              message: result.error,
+            };
+          }
+          return next;
         });
-      } else if (failedCount > 0) {
+        if (data.digestError) {
+          setDigestError(data.digestError);
+        }
+      }
+
+      const resolvedWorkspace = finalWorkspace ?? workspace;
+      const failedCount = results.filter((result) => !result.ok).length;
+      const totalProducts = results.reduce((sum, result) => sum + result.productsExtracted, 0);
+      const totalChanges = results.reduce((sum, result) => sum + result.changesDetected, 0);
+
+      if (failedCount > 0) {
         setBannerMessage({
           type: 'error',
-          text: `Checked ${data.results.length} brand(s): ${failedCount} failed (see card details).`,
+          text: `Checked ${results.length} brand(s): ${failedCount} failed (see card details).`,
         });
       } else {
         setBannerMessage({
           type: 'info',
-          text: workspace.isDemo
+          text: resolvedWorkspace.isDemo
             ? 'DEMO DATA check complete — displaying 5-day price war, new arrivals, and digest.'
-            : `Checked ${data.results.length} brand(s): ${totalProducts} product(s) extracted, ${totalChanges} change(s) detected.`,
+            : `Checked ${results.length} brand(s): ${totalProducts} product(s) extracted, ${totalChanges} change(s) detected.`,
         });
+      }
+
+      setIsChecking(false);
+      setCheckStartedAt(null);
+
+      if (!resolvedWorkspace.isDemo && results.some((result) => result.ok)) {
+        await requestDigest(resolvedWorkspace, activePasscode);
       }
     } catch (err) {
       setBannerMessage({
@@ -296,21 +496,30 @@ export default function App() {
       });
     } finally {
       setIsChecking(false);
+      setCheckStartedAt(null);
     }
   }
 
-  async function handleRefreshDigest(passcodeOverride?: string) {
+  async function requestDigest(
+    targetWorkspace: WorkspaceState | null,
+    passcodeOverride?: string
+  ): Promise<boolean> {
     const activePasscode = passcodeOverride ?? adminPasscode;
-    if (workspace && !workspace.isDemo && workspace.adminPasscodeRequired && !activePasscode) {
+    if (
+      targetWorkspace &&
+      !targetWorkspace.isDemo &&
+      targetWorkspace.adminPasscodeRequired &&
+      !activePasscode
+    ) {
       promptForPasscode({ type: 'digest' });
-      return;
+      return false;
     }
 
     setIsRefreshingDigest(true);
-    setBannerMessage(null);
+    setDigestError(null);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (workspace && !workspace.isDemo && activePasscode) {
+      if (targetWorkspace && !targetWorkspace.isDemo && activePasscode) {
         headers['X-Admin-Passcode'] = activePasscode;
       }
 
@@ -319,27 +528,43 @@ export default function App() {
         headers,
         body: JSON.stringify({}),
       });
-      const data = await res.json();
-      if (res.status === 401 && data.passcodeRequired && workspace && !workspace.isDemo) {
+      const data = (await res.json().catch(() => ({}))) as {
+        workspace?: WorkspaceState;
+        error?: string;
+        passcodeRequired?: boolean;
+      };
+      if (
+        res.status === 401 &&
+        data.passcodeRequired &&
+        targetWorkspace &&
+        !targetWorkspace.isDemo
+      ) {
         setAdminPasscode('');
         promptForPasscode(
           { type: 'digest' },
           activePasscode ? 'Incorrect passcode. Please try again.' : undefined
         );
-        return;
+        return false;
       }
-      if (!res.ok) {
+      if (!res.ok || !data.workspace) {
         throw new Error(data.error || 'Could not refresh digest.');
       }
-      setWorkspace(data.workspace as WorkspaceState);
+      setWorkspace(data.workspace);
+      setDigestError(null);
+      return true;
     } catch (err) {
-      setBannerMessage({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to refresh digest.',
-      });
+      const message = err instanceof Error ? err.message : 'Failed to refresh digest.';
+      setDigestError(message);
+      setBannerMessage({ type: 'error', text: message });
+      return false;
     } finally {
       setIsRefreshingDigest(false);
     }
+  }
+
+  async function handleRefreshDigest(passcodeOverride?: string) {
+    setBannerMessage(null);
+    await requestDigest(workspace, passcodeOverride);
   }
 
   async function handleSubmitPasscode(e: FormEvent) {
@@ -382,6 +607,8 @@ export default function App() {
         canCheckNow={Boolean(workspace && workspace.competitors.length > 0)}
         autoRefresh={autoRefresh}
         onToggleAutoRefresh={() => setAutoRefresh((prev) => !prev)}
+        checkProgress={checkProgress}
+        elapsedSeconds={elapsedSeconds}
       />
 
       {/* Brand Context & Demo Mode Bar */}
@@ -596,6 +823,7 @@ export default function App() {
               onRefreshDigest={() => handleRefreshDigest()}
               isRefreshing={isRefreshingDigest}
               hasSnapshots={workspace.snapshots.length > 0}
+              error={digestError}
             />
 
             {/* Who Is Discounting Most */}
@@ -631,6 +859,7 @@ export default function App() {
                     onInspectProducts={setInspectingCompetitor}
                     onCheckSingle={(id) => handleCheckNow(id)}
                     isChecking={isChecking}
+                    checkState={checkStates[comp.id]}
                   />
                 ))}
               </div>

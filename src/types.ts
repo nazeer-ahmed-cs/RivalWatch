@@ -96,3 +96,15 @@ export interface PkrDisplayOptions {
     GBP: number | null;
   };
 }
+
+export type CompetitorCheckStatus =
+  | 'queued'
+  | 'scraping'
+  | 'extracting'
+  | 'saved'
+  | 'error';
+
+export interface CompetitorCheckState {
+  status: CompetitorCheckStatus;
+  message?: string;
+}

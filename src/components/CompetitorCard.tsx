@@ -1,6 +1,15 @@
-import { AlertTriangle, ExternalLink, Package, RefreshCw, TrendingDown } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
+  Loader2,
+  Package,
+  RefreshCw,
+  TrendingDown,
+} from 'lucide-react';
 import { motion } from 'motion/react';
-import type { CheckSnapshot, Competitor } from '../types';
+import type { CheckSnapshot, Competitor, CompetitorCheckState } from '../types';
 import { brandCover, brandMonogram } from '../utils/imagery';
 import { extractHostname, formatRelativeTime, safeHttpsUrl } from '../utils/format';
 import { AnimatedNumber, EASE } from './motion';
@@ -11,6 +20,7 @@ interface CompetitorCardProps {
   onInspectProducts: (competitor: Competitor) => void;
   onCheckSingle: (competitorId: string) => void;
   isChecking: boolean;
+  checkState?: CompetitorCheckState;
 }
 
 export function CompetitorCard({
@@ -19,9 +29,32 @@ export function CompetitorCard({
   onInspectProducts,
   onCheckSingle,
   isChecking,
+  checkState,
 }: CompetitorCardProps) {
   const productCount = latestSnapshot?.products.length ?? 0;
   const host = extractHostname(competitor.url);
+  const isWorking =
+    checkState?.status === 'queued' ||
+    checkState?.status === 'scraping' ||
+    checkState?.status === 'extracting';
+  const statusLabel =
+    checkState?.status === 'queued'
+      ? 'Queued'
+      : checkState?.status === 'scraping'
+        ? 'Scraping…'
+        : checkState?.status === 'extracting'
+          ? 'Extracting products…'
+          : checkState?.status === 'saved'
+            ? 'Saved'
+            : checkState?.status === 'error'
+              ? 'Error'
+              : null;
+  const statusTone =
+    checkState?.status === 'error'
+      ? 'border-red-200 bg-red-50 text-red-800'
+      : checkState?.status === 'saved'
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+        : 'border-amber-200 bg-amber-50 text-amber-800';
 
   let maxDiscount = 0;
   let discountedCount = 0;
@@ -104,6 +137,25 @@ export function CompetitorCard({
             <span className="tabular-nums">{productCount} products</span>
           </div>
 
+          {statusLabel && checkState && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusTone}`}
+            >
+              {checkState.status === 'error' ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              ) : checkState.status === 'saved' ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              ) : checkState.status === 'queued' ? (
+                <Clock3 className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              )}
+              <span>{statusLabel}</span>
+            </div>
+          )}
+
           <div className="mt-3 rounded-xl border border-stone-100 bg-stone-50/70 p-3">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-stone-500">
@@ -160,8 +212,8 @@ export function CompetitorCard({
             disabled={isChecking}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-[#881337]/[0.07] hover:text-[#881337] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isChecking ? 'animate-spin' : ''}`} />
-            <span>Re-check</span>
+            <RefreshCw className={`h-3.5 w-3.5 ${isWorking ? 'animate-spin' : ''}`} />
+            <span>{isWorking ? statusLabel : 'Re-check'}</span>
           </button>
         </div>
       </div>

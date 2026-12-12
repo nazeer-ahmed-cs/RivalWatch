@@ -8,6 +8,32 @@ const MAX_CATEGORY_LENGTH = 60;
 const MAX_JSON_CHARS = 2_000_000;
 const MAX_RAW_ITEMS = 5_000;
 const MAX_PRODUCT_URL_LENGTH = 1_000;
+const DEFAULT_OLOSTEP_WAIT_MS = 3_000;
+const MIN_OLOSTEP_WAIT_MS = 0;
+const MAX_OLOSTEP_WAIT_MS = 10_000;
+const SCRAPE_TIMEOUT_MS = 55_000;
+const SCRAPE_MAX_ATTEMPTS = 2;
+
+export type ScrapeProgressPhase = 'scraping' | 'extracting';
+
+export interface ScrapeOptions {
+  timeoutMs?: number;
+  onProgress?: (phase: ScrapeProgressPhase) => void;
+}
+
+export function getOlostepWaitMs(): number {
+  const raw = process.env.OLOSTEP_WAIT_MS?.trim();
+  if (!raw) return DEFAULT_OLOSTEP_WAIT_MS;
+  const parsed = Number(raw);
+  if (
+    !Number.isFinite(parsed) ||
+    parsed < MIN_OLOSTEP_WAIT_MS ||
+    parsed > MAX_OLOSTEP_WAIT_MS
+  ) {
+    return DEFAULT_OLOSTEP_WAIT_MS;
+  }
+  return Math.floor(parsed);
+}
 
 interface OlostepScrapeResponse {
   id?: string;
@@ -405,14 +431,15 @@ export function normalizeExtractedProducts(
   return normalized;
 }
 
-const SCRAPE_WAIT_ATTEMPTS_MS = [3000, 5000];
-
 async function runOlostepScrape(
   url: string,
   apiKey: string,
   waitBeforeScraping: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onProgress?: (phase: ScrapeProgressPhase) => void
 ): Promise<ProductItem[]> {
+  onProgress?.('scraping');
+
   const response = await fetch(OLOSTEP_SCRAPES_URL, {
     method: 'POST',
     headers: {
@@ -456,6 +483,8 @@ async function runOlostepScrape(
     throw new Error('Scrape failed for this competitor.');
   }
 
+  onProgress?.('extracting');
+
   try {
     return normalizeExtractedProducts(jsonContent, url);
   } catch {
@@ -463,7 +492,10 @@ async function runOlostepScrape(
   }
 }
 
-export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
+export async function scrapeProductsWithOlostep(
+  targetUrl: string,
+  options?: ScrapeOptions
+): Promise<{
   products: ProductItem[];
 }> {
   const checked = validatePublicHttpsUrl(targetUrl);
@@ -472,16 +504,21 @@ export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
   }
 
   const apiKey = getOlostepApiKey();
+  const waitBeforeScraping = getOlostepWaitMs();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 55_000);
+  const timeout = setTimeout(
+    () => controller.abort(),
+    options?.timeoutMs ?? SCRAPE_TIMEOUT_MS
+  );
 
   try {
-    for (let attempt = 0; attempt < SCRAPE_WAIT_ATTEMPTS_MS.length; attempt++) {
+    for (let attempt = 0; attempt < SCRAPE_MAX_ATTEMPTS; attempt++) {
       const products = await runOlostepScrape(
         checked.url,
         apiKey,
-        SCRAPE_WAIT_ATTEMPTS_MS[attempt],
-        controller.signal
+        waitBeforeScraping,
+        controller.signal,
+        options?.onProgress
       );
 
       if (products.length > 0) {
@@ -491,8 +528,8 @@ export async function scrapeProductsWithOlostep(targetUrl: string): Promise<{
 
     throw new Error('No usable product records were found for this competitor.');
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Scrape timed out for this competitor.');
+    if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw new Error('Timed out, try again.');
     }
     if (
       err instanceof Error &&

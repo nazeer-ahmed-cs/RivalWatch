@@ -11,6 +11,8 @@ interface HeaderProps {
   canCheckNow: boolean;
   autoRefresh: boolean;
   onToggleAutoRefresh: () => void;
+  checkProgress: { completed: number; total: number };
+  elapsedSeconds: number;
 }
 
 export function Header({
@@ -21,12 +23,24 @@ export function Header({
   canCheckNow,
   autoRefresh,
   onToggleAutoRefresh,
+  checkProgress,
+  elapsedSeconds,
 }: HeaderProps) {
   const navItems: Array<{ id: NavTab; label: string }> = [
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'timeline', label: 'Changes' },
     { id: 'setup', label: 'Setup' },
   ];
+
+  const activePosition =
+    checkProgress.total > 0
+      ? Math.min(checkProgress.completed + 1, checkProgress.total)
+      : 0;
+  const checkLabel = isChecking
+    ? checkProgress.total > 1
+      ? `Checking ${activePosition} of ${checkProgress.total} · ${elapsedSeconds}s`
+      : `Checking… ${elapsedSeconds}s`
+    : 'Check now';
 
   return (
     <header className="sticky top-0 z-30 glass border-b border-stone-200/80">
@@ -108,6 +122,8 @@ export function Header({
             type="button"
             onClick={onCheckNow}
             disabled={isChecking || !canCheckNow}
+            title={isChecking ? checkLabel : 'Check all competitors now'}
+            aria-live="polite"
             whileHover={isChecking || !canCheckNow ? undefined : { scale: 1.03 }}
             whileTap={isChecking || !canCheckNow ? undefined : { scale: 0.97 }}
             className={`relative inline-flex items-center gap-2 overflow-hidden rounded-lg bg-gradient-to-br from-[#881337] to-[#6d0e2b] px-4 py-2 text-sm font-semibold text-white shadow-[0_10px_24px_-10px_rgba(136,19,55,0.8)] transition-opacity disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#881337] cursor-pointer ${
@@ -115,8 +131,8 @@ export function Header({
             }`}
           >
             <span className="pointer-events-none absolute inset-0 -translate-x-full bg-[linear-gradient(110deg,transparent,rgba(255,255,255,0.4),transparent)] group-hover:translate-x-full" />
-            <RefreshCw className={`h-4 w-4 ${isChecking ? 'animate-spin' : ''}`} />
-            <span>{isChecking ? 'Checking…' : 'Check now'}</span>
+            <RefreshCw className={`h-4 w-4 shrink-0 ${isChecking ? 'animate-spin' : ''}`} />
+            <span className="tabular-nums">{checkLabel}</span>
           </motion.button>
         </div>
       </div>

@@ -361,6 +361,46 @@ export function appendCheckResults(
   });
 }
 
+export function applyCompetitorCheckResult(input: {
+  competitor: Competitor;
+  snapshot?: CheckSnapshot | null;
+  changes?: PriceChange[];
+}): Promise<WorkspaceState> {
+  return withLock(async () => {
+    const store = await readStore();
+    const target = store.demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
+
+    target.competitors = target.competitors.map((comp) =>
+      comp.id === input.competitor.id ? { ...input.competitor } : comp
+    );
+
+    if (input.snapshot) {
+      target.snapshots = [...target.snapshots, input.snapshot].sort((a, b) =>
+        a.capturedAt.localeCompare(b.capturedAt)
+      );
+    }
+
+    if (input.changes && input.changes.length > 0) {
+      target.changes = [...input.changes, ...target.changes].sort((a, b) =>
+        b.date.localeCompare(a.date)
+      );
+    }
+
+    target.competitors = target.competitors.map((comp) => ({
+      ...comp,
+      changeCount: target.changes.filter((c) => c.competitorId === comp.id).length,
+    }));
+
+    if (store.demoMode) {
+      store.demo = target;
+    } else {
+      store.live = target;
+    }
+    await writeStore(store);
+    return activeFromStore(store);
+  });
+}
+
 export function saveDigest(digest: DigestReport): Promise<WorkspaceState> {
   return withLock(async () => {
     const store = await readStore();

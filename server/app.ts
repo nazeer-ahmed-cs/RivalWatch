@@ -6,15 +6,15 @@ import type {
   CheckNowResponse,
   CheckSnapshot,
   Competitor,
-  PriceChange,
   WorkspaceState,
 } from '../src/types.ts';
 import { diffSnapshots } from './diffEngine.ts';
 import { buildDemoDigestSummary, generateDigestFromChanges } from './gemini.ts';
-import { scrapeProductsWithOlostep } from './olostep.ts';
+import { scrapeProductsWithOlostep, type ScrapeProgressPhase } from './olostep.ts';
 import { IpRateLimiter } from './rateLimit.ts';
 import {
   appendCheckResults,
+  applyCompetitorCheckResult,
   getActiveWorkspace,
   resetDemoWorkspace,
   saveDigest,
@@ -91,6 +91,39 @@ function withWorkspaceMeta(workspace: WorkspaceState): WorkspaceState {
     ...workspace,
     adminPasscodeRequired: Boolean(getConfiguredPasscode()),
   };
+}
+
+type CheckResult = CheckNowResponse['results'][number];
+
+const SAFE_SCRAPE_ERRORS = new Set([
+  'No usable product records were found for this competitor.',
+  'Timed out, try again.',
+  'Scrape service is not configured on the server.',
+  'Could not save check results.',
+]);
+
+function toSafeScrapeError(reason: unknown): string {
+  if (reason instanceof Error && SAFE_SCRAPE_ERRORS.has(reason.message)) {
+    return reason.message;
+  }
+  return 'Scrape failed for this competitor.';
+}
+
+function writeScrapeEvent(
+  res: Response,
+  event:
+    | { type: 'queued'; competitorIds: string[] }
+    | { type: 'progress'; competitorId: string; phase: ScrapeProgressPhase }
+    | { type: 'competitor'; result: CheckResult; workspace: WorkspaceState }
+    | { type: 'done'; workspace: WorkspaceState; results: CheckResult[] }
+    | { type: 'error'; error: string }
+): void {
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.write(`${JSON.stringify(event)}\n`);
+  } catch {
+    // The client may have disconnected; the scrape results are still persisted.
+  }
 }
 
 function getClientIp(req: Request): string {
@@ -433,132 +466,141 @@ app.post(
       return;
     }
 
-    const scrapeTasks = await Promise.allSettled(
-      competitorsToScrape.map(async (comp) => {
-        const { products } = await scrapeProductsWithOlostep(comp.url);
-        return { comp, products };
-      })
+    res.status(200);
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    writeScrapeEvent(res, {
+      type: 'queued',
+      competitorIds: competitorsToScrape.map((comp) => comp.id),
+    });
+
+    let lastWorkspace = workspace;
+    const resultsById = new Map<string, CheckResult>();
+
+    const tasks = competitorsToScrape.map((comp, idx) =>
+      (async (): Promise<CheckResult> => {
+        try {
+          const { products } = await scrapeProductsWithOlostep(comp.url, {
+            onProgress: (phase) => {
+              writeScrapeEvent(res, {
+                type: 'progress',
+                competitorId: comp.id,
+                phase,
+              });
+            },
+          });
+
+          const checkTimestamp = new Date().toISOString();
+          const nextSnapshot: CheckSnapshot = {
+            id: `${comp.id}-${Date.now()}-${idx}`,
+            competitorId: comp.id,
+            competitorName: comp.name,
+            date: checkTimestamp.slice(0, 10),
+            capturedAt: checkTimestamp,
+            products,
+          };
+
+          const previousSnapshot = workspace.snapshots
+            .filter((s) => s.competitorId === comp.id)
+            .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+
+          const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+
+          let saved = false;
+          try {
+            lastWorkspace = await applyCompetitorCheckResult({
+              competitor: {
+                ...comp,
+                lastCheckedAt: checkTimestamp,
+                lastError: null,
+              },
+              snapshot: nextSnapshot,
+              changes: detectedChanges,
+            });
+            saved = true;
+          } catch {
+            // Keep streaming; the final done event still carries the last good workspace.
+          }
+          if (!saved) {
+            throw new Error('Could not save check results.');
+          }
+
+          const result: CheckResult = {
+            competitorId: comp.id,
+            competitorName: comp.name,
+            ok: true,
+            productsExtracted: nextSnapshot.products.length,
+            changesDetected: detectedChanges.length,
+          };
+          resultsById.set(comp.id, result);
+          writeScrapeEvent(res, {
+            type: 'competitor',
+            result,
+            workspace: withWorkspaceMeta(lastWorkspace),
+          });
+          return result;
+        } catch (err) {
+          const error = toSafeScrapeError(err);
+          try {
+            lastWorkspace = await applyCompetitorCheckResult({
+              competitor: {
+                ...comp,
+                lastCheckedAt: nowIso,
+                lastError: error,
+              },
+            });
+          } catch {
+            // Keep streaming even if the persistence layer is unavailable.
+          }
+
+          const result: CheckResult = {
+            competitorId: comp.id,
+            competitorName: comp.name,
+            ok: false,
+            productsExtracted: 0,
+            changesDetected: 0,
+            error,
+          };
+          resultsById.set(comp.id, result);
+          writeScrapeEvent(res, {
+            type: 'competitor',
+            result,
+            workspace: withWorkspaceMeta(lastWorkspace),
+          });
+          return result;
+        }
+      })()
     );
 
-    const outcomeById = new Map<
-      string,
-      | { ok: true; snapshot: CheckSnapshot; changes: PriceChange[] }
-      | { ok: false; error: string }
-    >();
-
-    for (let idx = 0; idx < competitorsToScrape.length; idx++) {
-      const comp = competitorsToScrape[idx];
-      const settled = scrapeTasks[idx];
-
-      if (settled.status === 'fulfilled') {
-        const checkTimestamp = new Date().toISOString();
-        const nextSnapshot: CheckSnapshot = {
-          id: `${comp.id}-${Date.now()}-${idx}`,
-          competitorId: comp.id,
-          competitorName: comp.name,
-          date: checkTimestamp.slice(0, 10),
-          capturedAt: checkTimestamp,
-          products: settled.value.products,
-        };
-
-        const previousSnapshot = workspace.snapshots
-          .filter((s) => s.competitorId === comp.id)
-          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
-
-        const detectedChanges = diffSnapshots(previousSnapshot, nextSnapshot);
-        outcomeById.set(comp.id, {
-          ok: true,
-          snapshot: nextSnapshot,
-          changes: detectedChanges,
-        });
-      } else {
-        const reason = settled.reason;
-        const safeMessage =
-          reason instanceof Error &&
-          (reason.message === 'No usable product records were found for this competitor.' ||
-            reason.message === 'Scrape timed out for this competitor.' ||
-            reason.message === 'Scrape service is not configured on the server.')
-            ? reason.message
-            : 'Scrape failed for this competitor.';
-        outcomeById.set(comp.id, { ok: false, error: safeMessage });
-      }
+    try {
+      await Promise.allSettled(tasks);
+      const results: CheckResult[] = competitorsToScrape.map(
+        (comp) =>
+          resultsById.get(comp.id) ?? {
+            competitorId: comp.id,
+            competitorName: comp.name,
+            ok: false,
+            productsExtracted: 0,
+            changesDetected: 0,
+            error: 'Scrape failed for this competitor.',
+          }
+      );
+      writeScrapeEvent(res, {
+        type: 'done',
+        workspace: withWorkspaceMeta(lastWorkspace),
+        results,
+      });
+    } catch {
+      writeScrapeEvent(res, {
+        type: 'error',
+        error: 'Something went wrong. Please try again.',
+      });
+    } finally {
+      res.end();
     }
-
-    const updatedCompetitors: Competitor[] = [];
-    const newSnapshots: CheckSnapshot[] = [];
-    const newChanges: PriceChange[] = [];
-    const results: CheckNowResponse['results'] = [];
-
-    for (const comp of workspace.competitors) {
-      const outcome = outcomeById.get(comp.id);
-      if (!outcome) {
-        updatedCompetitors.push(comp);
-        continue;
-      }
-
-      if (outcome.ok) {
-        newSnapshots.push(outcome.snapshot);
-        newChanges.push(...outcome.changes);
-        updatedCompetitors.push({
-          ...comp,
-          lastCheckedAt: outcome.snapshot.capturedAt,
-          lastError: null,
-        });
-        results.push({
-          competitorId: comp.id,
-          competitorName: comp.name,
-          ok: true,
-          productsExtracted: outcome.snapshot.products.length,
-          changesDetected: outcome.changes.length,
-        });
-      } else {
-        updatedCompetitors.push({
-          ...comp,
-          lastCheckedAt: nowIso,
-          lastError: outcome.error,
-        });
-        results.push({
-          competitorId: comp.id,
-          competitorName: comp.name,
-          ok: false,
-          productsExtracted: 0,
-          changesDetected: 0,
-          error: outcome.error,
-        });
-      }
-    }
-
-    let updatedWorkspace = await appendCheckResults(
-      updatedCompetitors,
-      newSnapshots,
-      newChanges,
-      null
-    );
-
-    let digestError: string | undefined;
-    const anySucceeded = results.some((r) => r.ok);
-
-    if (anySucceeded) {
-      try {
-        const summary = await generateDigestFromChanges(updatedWorkspace.profile, newChanges);
-        updatedWorkspace = await saveDigest({
-          summary,
-          generatedAt: new Date().toISOString(),
-          changeCount: newChanges.length,
-        });
-      } catch (err) {
-        digestError =
-          err instanceof Error && err.message === 'Digest service is not configured on the server.'
-            ? err.message
-            : 'Failed to generate digest.';
-      }
-    }
-
-    res.json({
-      workspace: withWorkspaceMeta(updatedWorkspace),
-      results,
-      digestError,
-    } satisfies CheckNowResponse);
   })
 );
 

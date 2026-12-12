@@ -1,4 +1,4 @@
-import { RotateCw, Sparkles, Wand2 } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCw, Sparkles, Wand2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { DigestReport } from '../types';
 import { formatRelativeTime } from '../utils/format';
@@ -10,6 +10,7 @@ interface DigestPanelProps {
   onRefreshDigest: () => void;
   isRefreshing: boolean;
   hasSnapshots: boolean;
+  error?: string | null;
 }
 
 export function DigestPanel({
@@ -18,6 +19,7 @@ export function DigestPanel({
   onRefreshDigest,
   isRefreshing,
   hasSnapshots,
+  error,
 }: DigestPanelProps) {
   return (
     <motion.section
@@ -67,13 +69,57 @@ export function DigestPanel({
           className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-stone-200/80 bg-white/80 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:border-[#881337]/30 hover:text-[#881337] disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto cursor-pointer"
         >
           <RotateCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{isRefreshing ? 'Summarizing…' : 'Refresh digest'}</span>
+          <span>
+            {isRefreshing ? 'Writing digest…' : error ? 'Retry digest' : 'Refresh digest'}
+          </span>
         </button>
       </div>
 
       <div className="relative pt-4">
+        {error && !isRefreshing && (
+          <div
+            role="alert"
+            className="mb-4 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 sm:flex-row sm:items-start sm:justify-between"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <div>
+                <p className="font-semibold">Digest could not be written.</p>
+                <p className="mt-0.5 leading-snug">{error}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onRefreshDigest}
+              disabled={!hasSnapshots}
+              className="shrink-0 self-start rounded-lg border border-red-200 bg-white/80 px-3 py-1.5 font-semibold text-red-800 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              Retry digest
+            </button>
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
-          {digest ? (
+          {isRefreshing ? (
+            <motion.div
+              key="digest-skeleton"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.25, ease: EASE }}
+              className="pl-4"
+            >
+              <div className="flex items-center gap-2 text-sm font-medium text-stone-600">
+                <Loader2 className="h-4 w-4 animate-spin text-[#881337]" />
+                <span>Writing digest…</span>
+              </div>
+              <div className="mt-3 space-y-2.5" aria-hidden="true">
+                <div className="h-3 w-[92%] animate-pulse rounded-full bg-stone-900/[0.08]" />
+                <div className="h-3 w-[84%] animate-pulse rounded-full bg-stone-900/[0.07]" />
+                <div className="h-3 w-[65%] animate-pulse rounded-full bg-stone-900/[0.06]" />
+              </div>
+            </motion.div>
+          ) : digest ? (
             <motion.div
               key={digest.generatedAt}
               initial={{ opacity: 0, y: 10 }}
@@ -96,7 +142,7 @@ export function DigestPanel({
                 </span>
               </div>
             </motion.div>
-          ) : (
+          ) : error ? null : (
             <div className="flex items-start gap-3 text-sm text-stone-600">
               <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#881337]" />
               <p>

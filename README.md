@@ -121,6 +121,7 @@ Environment variables:
 | Name | Purpose |
 |---|---|
 | `OLOSTEP_API_KEY` | Required. Olostep scraping (get one at olostep.com). Read only on the server. |
+| `OLOSTEP_WAIT_MS` | Optional. Olostep render wait in milliseconds. Default `3000`; accepts `0`–`10000`. Lower is faster. |
 | `GEMINI_API_KEY` | Optional. Enables server-side Gemini digest refinement. Without it, digest generation uses the local deterministic summary. Read only on the server. |
 | `MAX_DAILY_SCRAPES` | Optional. Maximum live Olostep scrapes per UTC day. Default `100`; set `0` to disable live checks. |
 | `ADMIN_PASSCODE` | Optional. When set, live scrape and digest requests require this passcode. The browser asks once per page session and sends it as `x-admin-passcode`. Leave empty to disable. |
