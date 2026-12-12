@@ -1,14 +1,15 @@
 import { ExternalLink, ImageOff } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ProductItem } from '../types';
-import { formatCurrencyPrice, safeHttpsUrl } from '../utils/format';
+import { displayUrl, formatCurrencyPrice, safeHttpsUrl } from '../utils/format';
 import { productImage } from '../utils/imagery';
 
 interface ProductsTableProps {
   products: ProductItem[];
+  competitorUrl?: string | null;
 }
 
-export function ProductsTable({ products }: ProductsTableProps) {
+export function ProductsTable({ products, competitorUrl }: ProductsTableProps) {
   if (products.length === 0) {
     return (
       <div className="flex flex-col items-center px-6 py-12 text-center">
@@ -41,7 +42,7 @@ export function ProductsTable({ products }: ProductsTableProps) {
               const currentFormatted = formatCurrencyPrice(product.currentPrice, product.currency);
               const hasOriginal =
                 product.originalPrice !== null && product.originalPrice !== undefined;
-              const safeProductHref = safeHttpsUrl(product.productUrl);
+              const safeProductHref = displayUrl(competitorUrl, product.productUrl);
               const fallbackThumb = productImage(product.name, product.category, 120, 150);
               const safeProductThumb = safeHttpsUrl(product.imageUrl) ?? fallbackThumb;
 

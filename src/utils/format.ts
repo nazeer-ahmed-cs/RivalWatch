@@ -116,3 +116,44 @@ export function safeHttpsUrl(rawUrl: string | null | undefined): string | null {
     return null;
   }
 }
+
+export function displayUrl(
+  competitorPageUrl: string | null | undefined,
+  productUrl: string | null | undefined
+): string | null {
+  const safeProd = safeHttpsUrl(productUrl);
+  if (!safeProd) return null;
+
+  let parsedProduct: URL;
+  try {
+    parsedProduct = new URL(safeProd);
+  } catch {
+    return null;
+  }
+
+  if (competitorPageUrl === undefined || competitorPageUrl === null) {
+    return parsedProduct.toString();
+  }
+
+  const safeComp = safeHttpsUrl(competitorPageUrl);
+  if (!safeComp) return null;
+
+  let parsedCompetitor: URL;
+  try {
+    parsedCompetitor = new URL(safeComp);
+  } catch {
+    return null;
+  }
+
+  if (parsedProduct.hostname.toLowerCase() === parsedCompetitor.hostname.toLowerCase()) {
+    return parsedProduct.toString();
+  }
+
+  try {
+    const pathWithQuery = `${parsedProduct.pathname}${parsedProduct.search}${parsedProduct.hash}`;
+    const rebuilt = new URL(pathWithQuery, parsedCompetitor.origin);
+    return rebuilt.protocol === 'https:' ? rebuilt.toString() : null;
+  } catch {
+    return null;
+  }
+}

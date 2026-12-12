@@ -518,7 +518,10 @@ export function SetupView({
           )}
         </div>
 
-        <ProductsTable products={activePreviewSnapshot?.products ?? []} />
+        <ProductsTable
+          products={activePreviewSnapshot?.products ?? []}
+          competitorUrl={activePreviewComp?.url}
+        />
       </motion.section>
     </div>
   );

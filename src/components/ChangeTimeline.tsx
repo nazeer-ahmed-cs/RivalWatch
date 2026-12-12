@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { ChangeType, Competitor, PriceChange } from '../types';
-import { formatCurrencyPrice, formatShortDate, safeHttpsUrl } from '../utils/format';
+import { displayUrl, formatCurrencyPrice, formatShortDate } from '../utils/format';
 import { heroImage } from '../utils/imagery';
 import { EASE } from './motion';
 
@@ -86,6 +86,14 @@ export function ChangeTimeline({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCompetitor, setSelectedCompetitor] = useState('all');
   const [selectedType, setSelectedType] = useState<'all' | ChangeType>('all');
+
+  const competitorUrlById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const comp of competitors) {
+      map.set(comp.id, comp.url);
+    }
+    return map;
+  }, [competitors]);
 
   const filteredChanges = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -276,19 +284,25 @@ export function ChangeTimeline({
 
                       <td className="min-w-[230px] px-4 py-3.5">
                         <div className="font-medium text-stone-900">
-                          {safeHttpsUrl(change.url) ? (
-                            <a
-                              href={safeHttpsUrl(change.url)!}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 hover:text-[#881337]"
-                            >
-                              <span>{change.product}</span>
-                              <ExternalLink className="h-3 w-3 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100" />
-                            </a>
-                          ) : (
-                            change.product
-                          )}
+                          {(() => {
+                            const safeChangeHref = displayUrl(
+                              competitorUrlById.get(change.competitorId),
+                              change.url
+                            );
+                            return safeChangeHref ? (
+                              <a
+                                href={safeChangeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 hover:text-[#881337]"
+                              >
+                                <span>{change.product}</span>
+                                <ExternalLink className="h-3 w-3 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100" />
+                              </a>
+                            ) : (
+                              change.product
+                            );
+                          })()}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-stone-500">
                           <span>{change.competitor}</span>

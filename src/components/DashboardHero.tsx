@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowUpRight, RefreshCw, Sparkles, Tag, TrendingDown } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { CheckSnapshot, Competitor, PriceChange, WorkspaceState } from '../types';
-import { safeHttpsUrl } from '../utils/format';
+import { displayUrl, safeHttpsUrl } from '../utils/format';
 import { brandCover } from '../utils/imagery';
 import { AnimatedNumber, EASE } from './motion';
 
@@ -64,7 +64,7 @@ function buildLiveCards(competitors: Competitor[], snapshots: CheckSnapshot[]): 
       cards.push({
         key: `${comp.id}:${product.productUrl ?? product.name}:${cards.length}`,
         image: safeImage,
-        href: safeHttpsUrl(product.productUrl) ?? safeHttpsUrl(comp.url),
+        href: displayUrl(comp.url, product.productUrl) ?? safeHttpsUrl(comp.url),
         alt: `${comp.name} — ${product.name}`,
         brandName: comp.name,
         productName: product.name,

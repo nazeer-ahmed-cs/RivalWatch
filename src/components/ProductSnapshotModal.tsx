@@ -105,7 +105,7 @@ export function ProductSnapshotModal({
             </div>
 
             <div className="overflow-y-auto">
-              <ProductsTable products={snapshot.products} />
+              <ProductsTable products={snapshot.products} competitorUrl={competitor.url} />
             </div>
           </motion.div>
         </motion.div>
