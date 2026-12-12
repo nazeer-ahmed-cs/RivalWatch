@@ -60,7 +60,7 @@ function getMaxDailyScrapes(): number {
   if (!raw) return 100;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0) return 100;
-  return Math.floor(parsed);
+  return Math.min(Math.floor(parsed), 5_000);
 }
 
 function getConfiguredPasscode(): string | null {
@@ -147,7 +147,7 @@ app.use((_req, res, next) => {
   if (IS_VERCEL_PRODUCTION) {
     res.setHeader('X-Frame-Options', 'DENY');
   }
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   next();
 });
 

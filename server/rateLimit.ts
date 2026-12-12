@@ -1,3 +1,5 @@
+const MAX_BUCKETS = 10_000;
+
 interface RateBucket {
   timestamps: number[];
 }
@@ -34,7 +36,16 @@ export class IpRateLimiter {
 
     bucket.timestamps.push(now);
     this.buckets.set(ip, bucket);
+    this.enforceBucketLimit();
     return { allowed: true, remaining: Math.max(0, this.maxRequests - bucket.timestamps.length) };
+  }
+
+  private enforceBucketLimit(): void {
+    while (this.buckets.size > MAX_BUCKETS) {
+      const oldestKey = this.buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.buckets.delete(oldestKey);
+    }
   }
 
   private cleanup(cutoff: number): void {

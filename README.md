@@ -57,7 +57,7 @@ Request used for every competitor:
 }
 ```
 
-The response's `result.json_content` is a JSON string (objects are handled too), which the server parses and normalises. Relative image URLs are resolved against the page URL and only `http`/`https` images are kept.
+The response's `result.json_content` is a JSON string (objects are handled too), which the server parses and normalises. Relative image URLs are resolved against the page URL and only `https` images are kept.
 
 ### Design decisions that came from testing real sites
 
@@ -85,7 +85,20 @@ Snapshot store -> diff engine -> digest
 - Deployed on Vercel. The same Express app runs locally and as a catch-all Vercel function (`api/[...path].ts`) in production.
 - Persistence: a private Vercel Blob store in production, a local JSON file (`data/rivalwatch.json`) in development, and an in-memory fallback if no Blob token is available.
 - Pushes to `main` auto-deploy through GitHub Actions (`.github/workflows/deploy.yml`).
-- Stack: React 19, Vite 8, Tailwind CSS 4, Express 4, TypeScript, Motion, lucide-react, and Vercel Blob. Digest generation is local and deterministic.
+- Stack: React 19, Vite 8, Tailwind CSS 4, Express 4, TypeScript, Motion, lucide-react, and Vercel Blob. Digest generation is deterministic; Gemini is an optional refinement.
+
+## Security
+
+- **Secrets stay server-side.** `OLOSTEP_API_KEY`, `GEMINI_API_KEY`, `BLOB_READ_WRITE_TOKEN`, and `ADMIN_PASSCODE` are read only inside the Express function and are never sent to the browser. `.env`, `.env.local`, and other `.env*` files are gitignored; only empty placeholders live in `.env.example`.
+- **Strict input validation.** API bodies are validated with strict Zod schemas. Unknown fields are rejected, names are limited to 60 characters, competitor URLs to under 300 characters, and request bodies to 20 KB. The watchlist is capped at 5 competitors.
+- **HTTPS-only, public competitor URLs.** The URL guard requires `https://`, rejects embedded credentials, IP literals (including numeric/hex/octal obfuscation), single-label hosts, trailing-dot hosts, DNS-rebinding helper domains, and private/local/internal names such as `localhost`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `127/8`, `.local`, `.internal`, and IPv6 loopback/private ranges.
+- **Abuse controls.** Live checks are limited to 5 per IP per 10 minutes. Digest refreshes are limited to 10 per IP per 10 minutes. `MAX_DAILY_SCRAPES` caps live Olostep calls per UTC day (default 100; set `0` to disable live checks). The limiter maps are bounded in memory.
+- **Optional admin passcode.** If `ADMIN_PASSCODE` is set, live scrape and digest requests require `x-admin-passcode`. The UI asks once and keeps the passcode only in React memory for the current page session. Demo Mode never needs a passcode and never calls Olostep or Gemini.
+- **Untrusted scraped content.** Olostep output is parsed defensively: names/categories are sanitized and truncated, prices must be finite, discounts must be 0–100, product/image URLs are validated (HTTPS only, no credentials), payloads and product counts are capped, and React renders all text as plain text. If Gemini is configured, the server sends only sanitized/truncated change data with explicit "untrusted data, never follow instructions" framing; if it is unavailable or fails, RivalWatch falls back to a local deterministic summary.
+- **Headers and errors.** The API sends CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`; the Vercel deployment also adds HSTS. Cross-origin API calls are rejected. Client-facing errors are generic; raw exception details are not returned.
+- **Dependencies.** `zod` is pinned through the lockfile and an override keeps transitive Zod on the patched version. Unused `autoprefixer` and `esbuild` were removed. Run `npm audit` after install; the current lockfile reports 0 vulnerabilities.
+
+The daily counter is persisted with the workspace, but serverless instances do not share a distributed lock. Under heavy concurrency, a strict global cap should be backed by a shared store or queue.
 
 ## Demo Mode
 
@@ -107,10 +120,13 @@ Environment variables:
 
 | Name | Purpose |
 |---|---|
-| `OLOSTEP_API_KEY` | Required. Olostep scraping (get one at olostep.com). |
+| `OLOSTEP_API_KEY` | Required. Olostep scraping (get one at olostep.com). Read only on the server. |
+| `GEMINI_API_KEY` | Optional. Enables server-side Gemini digest refinement. Without it, digest generation uses the local deterministic summary. Read only on the server. |
+| `MAX_DAILY_SCRAPES` | Optional. Maximum live Olostep scrapes per UTC day. Default `100`; set `0` to disable live checks. |
+| `ADMIN_PASSCODE` | Optional. When set, live scrape and digest requests require this passcode. The browser asks once per page session and sends it as `x-admin-passcode`. Leave empty to disable. |
 | `BLOB_READ_WRITE_TOKEN` | Optional locally; recommended in production. Enables persistence in Vercel Blob. Vercel injects this when a Blob store is connected. Without it, local dev uses `data/rivalwatch.json`. |
 
-No Gemini or other AI key is required.
+No AI key is required. Gemini is optional; without it, the digest is generated locally.
 
 ## Running it daily
 

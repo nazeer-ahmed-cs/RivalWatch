@@ -179,7 +179,7 @@ export async function generateDigestFromChanges(
 
   const client = getGeminiClient();
   if (!client) {
-    throw new Error('Digest service is not configured on the server.');
+    return buildDemoDigestSummary(profile, changes);
   }
 
   const payload = {
@@ -228,7 +228,7 @@ export async function generateDigestFromChanges(
       err && typeof err === 'object' && 'status' in err
         ? String((err as { status?: unknown }).status)
         : 'unknown';
-    console.error(`[gemini] Digest generation failed (status=${status})`);
-    throw new Error('Failed to generate digest.');
+    console.error(`[gemini] Digest generation failed (status=${status}); using local summary.`);
+    return buildDemoDigestSummary(profile, changes);
   }
 }

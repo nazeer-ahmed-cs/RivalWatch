@@ -5,6 +5,9 @@ const OLOSTEP_SCRAPES_URL = 'https://api.olostep.com/v1/scrapes';
 const MAX_PRODUCTS_PER_SCRAPE = 100;
 const MAX_PRODUCT_NAME_LENGTH = 120;
 const MAX_CATEGORY_LENGTH = 60;
+const MAX_JSON_CHARS = 2_000_000;
+const MAX_RAW_ITEMS = 5_000;
+const MAX_PRODUCT_URL_LENGTH = 1_000;
 
 interface OlostepScrapeResponse {
   id?: string;
@@ -209,10 +212,11 @@ function normalizeProductUrl(rawUrl: unknown, pageUrl: string): string | null {
   if (!trimmed) return null;
   try {
     const resolved = new URL(trimmed, pageUrl);
-    if (resolved.protocol !== 'https:') {
+    if (resolved.protocol !== 'https:' || resolved.username || resolved.password) {
       return null;
     }
-    return resolved.toString();
+    const normalized = resolved.toString();
+    return normalized.length > MAX_PRODUCT_URL_LENGTH ? null : normalized;
   } catch {
     return null;
   }
@@ -224,17 +228,18 @@ function normalizeImageUrl(rawImage: unknown, pageUrl: string): string | null {
     if (!trimmed) return null;
     try {
       const resolved = new URL(trimmed, pageUrl);
-      if (resolved.protocol !== 'https:') {
+      if (resolved.protocol !== 'https:' || resolved.username || resolved.password) {
         return null;
       }
-      return resolved.toString();
+      const normalized = resolved.toString();
+      return normalized.length > MAX_PRODUCT_URL_LENGTH ? null : normalized;
     } catch {
       return null;
     }
   }
 
   if (Array.isArray(rawImage)) {
-    for (const entry of rawImage) {
+    for (const entry of rawImage.slice(0, 20)) {
       const normalized = normalizeImageUrl(entry, pageUrl);
       if (normalized) return normalized;
     }
@@ -259,6 +264,9 @@ export function normalizeExtractedProducts(
   let parsed: unknown = rawContent;
 
   if (typeof rawContent === 'string') {
+    if (rawContent.length > MAX_JSON_CHARS) {
+      throw new Error('Structured product payload is too large.');
+    }
     const cleaned = rawContent
       .trim()
       .replace(/^```json\s*/i, '')
@@ -291,7 +299,7 @@ export function normalizeExtractedProducts(
   const normalized: ProductItem[] = [];
   const seenKeys = new Set<string>();
 
-  for (const item of rawList) {
+  for (const item of rawList.slice(0, MAX_RAW_ITEMS)) {
     if (normalized.length >= MAX_PRODUCTS_PER_SCRAPE) break;
     if (!item || typeof item !== 'object') continue;
     const record = item as Record<string, unknown>;

@@ -1,4 +1,5 @@
 const CONTROL_CHARS_RE = /[\x00-\x1F\x7F]/g;
+const CONTROL_CHARS_TEST_RE = /[\x00-\x1F\x7F]/;
 
 const PRIVATE_OR_LOCAL_HOST_PATTERNS = [
   /^localhost$/i,
@@ -8,7 +9,6 @@ const PRIVATE_OR_LOCAL_HOST_PATTERNS = [
   /\.localdomain$/i,
   /\.home\.arpa$/i,
   /^127\./,
-  /^0\./,
   /^10\./,
   /^169\.254\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
@@ -21,6 +21,11 @@ const PRIVATE_OR_LOCAL_HOST_PATTERNS = [
   /^fd/i,
   /^fe[89ab]/i,
   /^::ffff:/i,
+  /(^|\.)localtest\.me$/i,
+  /(^|\.)lvh\.me$/i,
+  /(^|\.)nip\.io$/i,
+  /(^|\.)sslip\.io$/i,
+  /(^|\.)xip\.io$/i,
 ];
 
 const MAX_COMPETITOR_URL_LENGTH = 299;
@@ -35,7 +40,7 @@ export function sanitizePlainText(value: string, maxLength: number): string {
 
 function isDisallowedIpOrHost(rawHostname: string): boolean {
   const hostname = rawHostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!hostname) return true;
+  if (!hostname || hostname.endsWith('.')) return true;
 
   // Reject single-label hostnames and numeric/hex/octal obfuscated IP hosts
   if (!hostname.includes('.') && !hostname.includes(':')) return true;
@@ -70,7 +75,7 @@ export function validatePublicHttpsUrl(
 ): { valid: true; url: string } | { valid: false; error: string } {
   const maxLength = options?.maxLength ?? MAX_COMPETITOR_URL_LENGTH;
 
-  if (CONTROL_CHARS_RE.test(rawUrl)) {
+  if (CONTROL_CHARS_TEST_RE.test(rawUrl)) {
     return { valid: false, error: 'URL contains invalid control characters.' };
   }
 
