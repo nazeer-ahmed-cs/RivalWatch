@@ -22,9 +22,11 @@ import {
   appendCheckResults,
   applyCompetitorCheckResult,
   getWorkspaceForMode,
+  releaseAutomaticCheckClaim,
   resetDemoWorkspace,
   resetLiveData,
   saveDigest,
+  tryClaimAutomaticCheck,
   tryConsumeDailyLiveDigests,
   tryConsumeDailyLiveScrapes,
   updateWorkspaceSetup,
@@ -36,6 +38,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 const TEN_MINUTES_MS = 10 * 60 * 1000;
+const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const scrapeIpLimiter = new IpRateLimiter(5, TEN_MINUTES_MS);
 const digestIpLimiter = new IpRateLimiter(10, TEN_MINUTES_MS);
 
@@ -85,6 +88,21 @@ function isProductionRuntime(): boolean {
 function getConfiguredPasscode(): string | null {
   const value = process.env.ADMIN_PASSCODE?.trim();
   return value ? value : null;
+}
+
+function isCronSecretConfigured(): boolean {
+  return Boolean(process.env.CRON_SECRET);
+}
+
+function isValidCronAuthorization(header: string | undefined): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || !header) return false;
+  const providedHash = crypto.createHash('sha256').update(header).digest();
+  const expectedHash = crypto
+    .createHash('sha256')
+    .update(`Bearer ${secret}`)
+    .digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
 }
 
 function isValidAdminPasscode(provided: string | undefined, expected: string): boolean {
@@ -159,6 +177,7 @@ function withWorkspaceMeta(workspace: WorkspaceState): WorkspaceState {
   return {
     ...workspace,
     adminPasscodeRequired: Boolean(getConfiguredPasscode()),
+    cronSecretConfigured: isCronSecretConfigured(),
   };
 }
 
@@ -176,6 +195,181 @@ function toSafeScrapeError(reason: unknown): string {
     return reason.message;
   }
   return 'Scrape failed for this competitor.';
+}
+
+interface DailyCheckSummary {
+  ok: boolean;
+  skipped?: boolean;
+  reason?: string;
+  competitorsChecked: number;
+  changesFound: number;
+  errors: number;
+  digestGenerated: boolean;
+  lastAutomaticCheckAt?: string | null;
+}
+
+async function runDailyAutomaticCheck(): Promise<DailyCheckSummary> {
+  const workspace = await getWorkspaceForMode(false);
+  if (workspace.competitors.length === 0) {
+    return {
+      ok: true,
+      competitorsChecked: 0,
+      changesFound: 0,
+      errors: 0,
+      digestGenerated: false,
+    };
+  }
+
+  const maxDailyScrapes = getMaxDailyScrapes();
+  const dailyCap = await tryConsumeDailyLiveScrapes(
+    workspace.competitors.length,
+    maxDailyScrapes
+  );
+  if (!dailyCap.allowed) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'daily-scrape-cap',
+      competitorsChecked: 0,
+      changesFound: 0,
+      errors: 0,
+      digestGenerated: false,
+    };
+  }
+
+  const checkStartedAt = new Date().toISOString();
+  const resultsById = new Map<string, CheckResult>();
+
+  const tasks = workspace.competitors.map((comp, idx) =>
+    (async (): Promise<CheckResult> => {
+      try {
+        const { products } = await scrapeProductsWithOlostep(comp.url);
+        const checkTimestamp = new Date().toISOString();
+        const nextSnapshot: CheckSnapshot = {
+          id: `${comp.id}-${Date.now()}-${idx}`,
+          competitorId: comp.id,
+          competitorName: comp.name,
+          date: checkTimestamp.slice(0, 10),
+          capturedAt: checkTimestamp,
+          products,
+        };
+
+        const previousSnapshot = workspace.snapshots
+          .filter((s) => s.competitorId === comp.id)
+          .sort((a, b) => b.capturedAt.localeCompare(a.capturedAt))[0];
+
+        const unstable = isUnstableCheck(previousSnapshot, nextSnapshot);
+        const rawChanges = diffSnapshots(previousSnapshot, nextSnapshot);
+        const detectedChanges = unstable
+          ? rawChanges.map((c) => ({ ...c, lowConfidence: true }))
+          : rawChanges;
+
+        try {
+          await applyCompetitorCheckResult(
+            {
+              competitor: {
+                ...comp,
+                lastCheckedAt: checkTimestamp,
+                lastError: null,
+                unstableWarning: unstable ? UNSTABLE_SOURCE_WARNING : null,
+              },
+              snapshot: nextSnapshot,
+              changes: detectedChanges,
+            },
+            { demo: false }
+          );
+        } catch {
+          throw new Error('Could not save check results.');
+        }
+
+        const result: CheckResult = {
+          competitorId: comp.id,
+          competitorName: comp.name,
+          ok: true,
+          productsExtracted: nextSnapshot.products.length,
+          changesDetected: unstable ? 0 : detectedChanges.length,
+          unstable,
+        };
+        resultsById.set(comp.id, result);
+        return result;
+      } catch (err) {
+        const error = toSafeScrapeError(err);
+        try {
+          await applyCompetitorCheckResult(
+            {
+              competitor: {
+                ...comp,
+                lastCheckedAt: checkStartedAt,
+                lastError: error,
+              },
+            },
+            { demo: false }
+          );
+        } catch {
+          // Keep the summary even if persistence is unavailable.
+        }
+
+        const result: CheckResult = {
+          competitorId: comp.id,
+          competitorName: comp.name,
+          ok: false,
+          productsExtracted: 0,
+          changesDetected: 0,
+          error,
+        };
+        resultsById.set(comp.id, result);
+        return result;
+      }
+    })()
+  );
+
+  await Promise.allSettled(tasks);
+
+  const results: CheckResult[] = workspace.competitors.map(
+    (comp) =>
+      resultsById.get(comp.id) ?? {
+        competitorId: comp.id,
+        competitorName: comp.name,
+        ok: false,
+        productsExtracted: 0,
+        changesDetected: 0,
+        error: 'Scrape failed for this competitor.',
+      }
+  );
+
+  let digestGenerated = false;
+  const updatedWorkspace = await getWorkspaceForMode(false);
+  const highConfidenceChanges = updatedWorkspace.changes.filter((c) => !c.lowConfidence);
+  const latestDate = highConfidenceChanges[0]?.date.slice(0, 10);
+  const relevantChanges = latestDate
+    ? highConfidenceChanges.filter((c) => c.date.slice(0, 10) === latestDate)
+    : highConfidenceChanges;
+
+  const maxDailyDigests = getMaxDailyDigests();
+  const digestCap = await tryConsumeDailyLiveDigests(1, maxDailyDigests);
+  if (digestCap.allowed) {
+    const summary = await generateDigestFromChanges(
+      updatedWorkspace.profile,
+      relevantChanges
+    );
+    await saveDigest(
+      {
+        summary,
+        generatedAt: new Date().toISOString(),
+        changeCount: relevantChanges.length,
+      },
+      { demo: false }
+    );
+    digestGenerated = true;
+  }
+
+  return {
+    ok: true,
+    competitorsChecked: results.length,
+    changesFound: results.reduce((sum, result) => sum + result.changesDetected, 0),
+    errors: results.filter((result) => !result.ok).length,
+    digestGenerated,
+  };
 }
 
 function writeScrapeEvent(
@@ -933,6 +1127,50 @@ app.post(
           : 'Failed to generate digest.';
       res.status(502).json({ error: message });
     }
+  })
+);
+
+app.all('/api/cron/daily-check', rejectNonMethod('GET'));
+app.get(
+  '/api/cron/daily-check',
+  asyncRoute(async (req, res) => {
+    if (!isValidCronAuthorization(req.header('authorization'))) {
+      res.status(401).json({ error: 'Unauthorized.' });
+      return;
+    }
+
+    const claim = await tryClaimAutomaticCheck(SIX_HOURS_MS);
+    if (!claim.allowed) {
+      res.json({
+        ok: true,
+        skipped: true,
+        reason: 'checked-recently',
+        competitorsChecked: 0,
+        changesFound: 0,
+        errors: 0,
+        digestGenerated: false,
+        lastAutomaticCheckAt: claim.lastAutomaticCheckAt,
+      } satisfies DailyCheckSummary);
+      return;
+    }
+
+    const summary = await runDailyAutomaticCheck();
+    if (summary.competitorsChecked === 0) {
+      await releaseAutomaticCheckClaim(
+        claim.lastAutomaticCheckAt as string,
+        claim.previousLastAutomaticCheckAt
+      );
+      res.json({
+        ...summary,
+        lastAutomaticCheckAt: claim.previousLastAutomaticCheckAt,
+      } satisfies DailyCheckSummary);
+      return;
+    }
+
+    res.json({
+      ...summary,
+      lastAutomaticCheckAt: claim.lastAutomaticCheckAt,
+    } satisfies DailyCheckSummary);
   })
 );
 

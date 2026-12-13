@@ -622,3 +622,109 @@ test('POST /api/digest enforces the daily live digest cap before generation', as
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('GET /api/cron/daily-check rejects missing or wrong CRON_SECRET and skips within 6 hours', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rw-cron-test-'));
+  const prevDataDir = process.env.RIVALWATCH_DATA_DIR;
+  const prevCronSecret = process.env.CRON_SECRET;
+  const prevOlostepKey = process.env.OLOSTEP_API_KEY;
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevMaxScrapes = process.env.MAX_DAILY_SCRAPES;
+  const prevMaxDigests = process.env.MAX_DAILY_DIGESTS;
+
+  process.env.RIVALWATCH_DATA_DIR = tmpDir;
+  delete process.env.OLOSTEP_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  process.env.MAX_DAILY_SCRAPES = '10';
+  process.env.MAX_DAILY_DIGESTS = '10';
+
+  try {
+    await setDemoMode(false);
+
+    await withTestServer(async (baseUrl) => {
+      delete process.env.CRON_SECRET;
+
+      const unsetRes = await fetch(`${baseUrl}/api/cron/daily-check`, {
+        headers: { Authorization: 'Bearer anything' },
+      });
+      assert.equal(unsetRes.status, 401);
+
+      process.env.CRON_SECRET = 'cron-test-secret';
+
+      const missingRes = await fetch(`${baseUrl}/api/cron/daily-check`);
+      assert.equal(missingRes.status, 401);
+
+      const wrongRes = await fetch(`${baseUrl}/api/cron/daily-check`, {
+        headers: { Authorization: 'Bearer wrong-secret' },
+      });
+      assert.equal(wrongRes.status, 401);
+
+      const okRes = await fetch(`${baseUrl}/api/cron/daily-check`, {
+        headers: { Authorization: 'Bearer cron-test-secret' },
+      });
+      assert.equal(okRes.status, 200);
+      const okBody = (await okRes.json()) as {
+        skipped?: boolean;
+        competitorsChecked: number;
+        errors: number;
+      };
+      assert.equal(okBody.skipped, undefined);
+      assert.equal(okBody.competitorsChecked, 2);
+      assert.equal(okBody.errors, 2);
+
+      const duplicateRes = await fetch(`${baseUrl}/api/cron/daily-check`, {
+        headers: { Authorization: 'Bearer cron-test-secret' },
+      });
+      assert.equal(duplicateRes.status, 200);
+      const duplicateBody = (await duplicateRes.json()) as {
+        skipped?: boolean;
+        reason?: string;
+        competitorsChecked: number;
+      };
+      assert.equal(duplicateBody.skipped, true);
+      assert.equal(duplicateBody.reason, 'checked-recently');
+      assert.equal(duplicateBody.competitorsChecked, 0);
+
+      const workspaceRes = await fetch(`${baseUrl}/api/workspace`);
+      assert.equal(workspaceRes.status, 200);
+      const workspaceBody = (await workspaceRes.json()) as {
+        cronSecretConfigured?: boolean;
+        lastAutomaticCheckAt?: string | null;
+      };
+      assert.equal(workspaceBody.cronSecretConfigured, true);
+      assert.ok(workspaceBody.lastAutomaticCheckAt);
+    });
+  } finally {
+    if (prevDataDir === undefined) {
+      delete process.env.RIVALWATCH_DATA_DIR;
+    } else {
+      process.env.RIVALWATCH_DATA_DIR = prevDataDir;
+    }
+    if (prevCronSecret === undefined) {
+      delete process.env.CRON_SECRET;
+    } else {
+      process.env.CRON_SECRET = prevCronSecret;
+    }
+    if (prevOlostepKey === undefined) {
+      delete process.env.OLOSTEP_API_KEY;
+    } else {
+      process.env.OLOSTEP_API_KEY = prevOlostepKey;
+    }
+    if (prevGeminiKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
+    if (prevMaxScrapes === undefined) {
+      delete process.env.MAX_DAILY_SCRAPES;
+    } else {
+      process.env.MAX_DAILY_SCRAPES = prevMaxScrapes;
+    }
+    if (prevMaxDigests === undefined) {
+      delete process.env.MAX_DAILY_DIGESTS;
+    } else {
+      process.env.MAX_DAILY_DIGESTS = prevMaxDigests;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -91,7 +91,7 @@ Snapshot store -> diff engine -> digest
 
 ## Security
 
-- **Secrets stay server-side.** `OLOSTEP_API_KEY`, `GEMINI_API_KEY`, `BLOB_READ_WRITE_TOKEN`, and `ADMIN_PASSCODE` are read only inside the Express function and are never sent to the browser. `.env`, `.env.local`, and other `.env*` files are gitignored; only empty placeholders live in `.env.example`.
+- **Secrets stay server-side.** `OLOSTEP_API_KEY`, `GEMINI_API_KEY`, `BLOB_READ_WRITE_TOKEN`, `ADMIN_PASSCODE`, and `CRON_SECRET` are read only inside the Express function and are never sent to the browser. `.env`, `.env.local`, and other `.env*` files are gitignored; only empty placeholders live in `.env.example`.
 - **Strict input validation.** API bodies are validated with strict Zod schemas. Unknown fields are rejected, names are limited to 60 characters, competitor URLs to under 300 characters, and request bodies to 20 KB. The watchlist is capped at 5 competitors.
 - **HTTPS-only, public competitor URLs.** The URL guard requires `https://`, rejects embedded credentials, IP literals (including numeric/hex/octal obfuscation), single-label hosts, trailing-dot hosts, DNS-rebinding helper domains, and private/local/internal names such as `localhost`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `127/8`, `.local`, `.internal`, and IPv6 loopback/private ranges.
 - **Abuse controls.** Live checks are limited to 5 per IP per 10 minutes. Digest refreshes are limited to 10 per IP per 10 minutes. `MAX_DAILY_SCRAPES` caps live Olostep calls per UTC day (default 100; set `0` to disable live checks). `MAX_DAILY_DIGESTS` caps live digest generations per UTC day (default 50; set `0` to disable live digest generation). The limiter maps are bounded in memory.
@@ -128,15 +128,23 @@ Environment variables:
 | `MAX_DAILY_SCRAPES` | Optional. Maximum live Olostep scrapes per UTC day. Default `100`; set `0` to disable live checks. |
 | `MAX_DAILY_DIGESTS` | Optional. Maximum live digest generations per UTC day. Default `50`; set `0` to disable live digest generation. |
 | `ADMIN_PASSCODE` | Optional. When set, live setup changes, source tests, checks, digest refreshes, and live resets require this passcode. The browser asks once per page session and sends it as `x-admin-passcode`. If unset, live mutations are open; set it in production to lock them down. |
+| `CRON_SECRET` | Optional. Required for the scheduled daily check. Vercel Cron sends `Authorization: Bearer <CRON_SECRET>` to `/api/cron/daily-check`. If unset, that route returns `401` and no scheduled check runs. |
 | `BLOB_READ_WRITE_TOKEN` | Optional locally; recommended in production. Enables persistence in Vercel Blob. Vercel injects this when a Blob store is connected. Without it, local dev uses `data/rivalwatch.json`. |
 
 No AI key is required. Gemini is optional; without it, the digest is generated locally.
 
 ## Running it daily
 
-Checks run when you click **Run a fresh check**. The optional auto-refresh toggle only re-polls the saved workspace every 45 seconds; it does not start new scrapes.
+A real daily check is scheduled with Vercel Cron.
 
-To run on a schedule without anyone clicking, call `POST /api/scrape` from Vercel Cron or a GitHub Actions schedule. Scheduled scraping is not configured in this repo yet.
+- `vercel.json` registers one cron, `0 3 * * *` (03:00 UTC, 08:00 Pakistan time), which sends `GET /api/cron/daily-check`.
+- The route requires `Authorization: Bearer <CRON_SECRET>`. Set `CRON_SECRET` in the Vercel project environment. If it is unset, the route fails closed with `401` and no scheduled check runs.
+- When authorized, it runs the same live check as **Run a fresh check** for the saved watchlist: parallel Olostep scrapes, snapshot save, diff, low-confidence handling, then generates and stores the digest. It respects `MAX_DAILY_SCRAPES` and `MAX_DAILY_DIGESTS`, and never reads or writes Demo Mode data.
+- It returns a short JSON summary (competitors checked, changes found, errors) and skips with `200` if an automatic check already ran in the last 6 hours.
+- The dashboard shows **Daily check: on/off** based on whether `CRON_SECRET` is configured, and **Last automatic check** from stored history. It shows `not yet` until an automatic check actually runs.
+- Manual **Run a fresh check** and the optional 45-second auto-refresh still work as before. Auto-refresh only re-polls the saved workspace; it does not start new scrapes.
+
+On Vercel Hobby, cron jobs are limited to once per day and scheduled per-hour (±59 minutes), so `0 3 * * *` may start between 03:00 and 03:59 UTC (08:00–08:59 Pakistan time). Pro and Enterprise plans allow more frequent schedules and tighter timing.
 
 ## Known limits (honest list)
 
@@ -149,7 +157,7 @@ To run on a schedule without anyone clicking, call `POST /api/scrape` from Verce
 
 ## What I would build next
 
-- Scheduled daily runs with email or WhatsApp digests
+- Email or WhatsApp delivery of the daily digest
 - Scrolling and pagination for full-catalogue coverage (Olostep Crawl, Map and Batch)
 - Per-product price history charts from real data
 - Alert rules such as "tell me when any rival goes 30% or more off"

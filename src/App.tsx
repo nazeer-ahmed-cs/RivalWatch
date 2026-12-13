@@ -40,6 +40,13 @@ function loadStoredExchangeRates(): ExchangeRateInputs {
   }
 }
 
+function formatAutomaticCheckTime(iso: string | null | undefined): string {
+  if (!iso) return 'not yet';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'not yet';
+  return date.toLocaleString();
+}
+
 type PendingLiveAction =
   | { type: 'scrape'; competitorId?: string }
   | { type: 'digest' }
@@ -989,6 +996,21 @@ export default function App() {
           </section>
         ) : (
           <>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    workspace.cronSecretConfigured ? 'bg-emerald-500' : 'bg-stone-400'
+                  }`}
+                />
+                Daily check: {workspace.cronSecretConfigured ? 'on' : 'off'}
+              </span>
+              <span>
+                Last automatic check: {formatAutomaticCheckTime(workspace.lastAutomaticCheckAt)}
+              </span>
+            </div>
+
             {/* Latest Digest at Top */}
             <DigestPanel
               digest={workspace.digest}

@@ -71,6 +71,8 @@ export interface WorkspaceState {
   digest: DigestReport | null;
   isDemo: boolean;
   adminPasscodeRequired?: boolean;
+  cronSecretConfigured?: boolean;
+  lastAutomaticCheckAt?: string | null;
 }
 
 export interface CheckNowResponse {

@@ -40,6 +40,7 @@ interface PersistedData {
   dailyLiveScrapeCount: number;
   dailyDigestDate: string;
   dailyDigestCount: number;
+  lastAutomaticCheckAt: string | null;
   live: WorkspaceState;
   demo: WorkspaceState | null;
 }
@@ -90,6 +91,7 @@ function createInitialStore(): PersistedData {
     dailyLiveScrapeCount: 0,
     dailyDigestDate: currentUtcDate(),
     dailyDigestCount: 0,
+    lastAutomaticCheckAt: null,
     live: createDefaultLiveWorkspace(),
     demo: null,
   };
@@ -124,6 +126,12 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
     )
   );
 
+  const lastAutomaticCheckAt =
+    typeof parsed.lastAutomaticCheckAt === 'string' &&
+    Number.isFinite(Date.parse(parsed.lastAutomaticCheckAt))
+      ? parsed.lastAutomaticCheckAt
+      : null;
+
   return {
     version: STORE_VERSION,
     demoMode: Boolean(parsed.demoMode),
@@ -131,6 +139,7 @@ function normalizeStore(parsed: Partial<PersistedData> | null | undefined): Pers
     dailyLiveScrapeCount: count,
     dailyDigestDate: today,
     dailyDigestCount: digestCount,
+    lastAutomaticCheckAt,
     live: parsed.live ?? createDefaultLiveWorkspace(),
     demo: hasNonPkrDemo ? buildDemoWorkspace() : (parsed.demo ?? null),
   };
@@ -232,7 +241,11 @@ function workspaceFromStore(
 ): WorkspaceState {
   const demoMode = demoOverride ?? store.demoMode;
   const target = demoMode ? (store.demo ?? buildDemoWorkspace()) : store.live;
-  return { ...target, isDemo: demoMode };
+  return {
+    ...target,
+    isDemo: demoMode,
+    lastAutomaticCheckAt: store.lastAutomaticCheckAt,
+  };
 }
 
 function activeFromStore(store: PersistedData): WorkspaceState {
@@ -354,6 +367,64 @@ export function tryConsumeDailyLiveDigests(
       limit: maxDailyDigests,
       remaining: Math.max(0, maxDailyDigests - store.dailyDigestCount),
     };
+  });
+}
+
+export function tryClaimAutomaticCheck(minIntervalMs: number): Promise<{
+  allowed: boolean;
+  lastAutomaticCheckAt: string | null;
+  previousLastAutomaticCheckAt: string | null;
+}> {
+  return withLock(async () => {
+    const store = await readStore();
+    const previous = store.lastAutomaticCheckAt;
+    const now = Date.now();
+
+    if (previous) {
+      const previousMs = Date.parse(previous);
+      if (Number.isFinite(previousMs) && now - previousMs < minIntervalMs) {
+        return {
+          allowed: false,
+          lastAutomaticCheckAt: previous,
+          previousLastAutomaticCheckAt: previous,
+        };
+      }
+    }
+
+    const recentManualCheck = store.live.competitors.some((comp) => {
+      if (!comp.lastCheckedAt) return false;
+      const checkedMs = Date.parse(comp.lastCheckedAt);
+      return Number.isFinite(checkedMs) && now - checkedMs < minIntervalMs;
+    });
+    if (recentManualCheck) {
+      return {
+        allowed: false,
+        lastAutomaticCheckAt: previous,
+        previousLastAutomaticCheckAt: previous,
+      };
+    }
+
+    const claimedAt = new Date(now).toISOString();
+    store.lastAutomaticCheckAt = claimedAt;
+    await writeStore(store);
+    return {
+      allowed: true,
+      lastAutomaticCheckAt: claimedAt,
+      previousLastAutomaticCheckAt: previous,
+    };
+  });
+}
+
+export function releaseAutomaticCheckClaim(
+  claimedAt: string,
+  previousLastAutomaticCheckAt: string | null
+): Promise<void> {
+  return withLock(async () => {
+    const store = await readStore();
+    if (store.lastAutomaticCheckAt === claimedAt) {
+      store.lastAutomaticCheckAt = previousLastAutomaticCheckAt;
+      await writeStore(store);
+    }
   });
 }
 
